@@ -12,6 +12,9 @@ home fork: read a store receipt (PDF or pasted text) into one row per item.
   pack(name)              (count, size text) from a product name: "4 × 160 g" -> (4, '160 g'), "32-pack" -> (32, '')
   product_words(name)     the words that say what a product is: brand-ish and "in olive oil" tails dropped
 
+  make_cutout(no, url)    the store's product photo (a studio shot on white) as a clean transparent cut-out in
+                          mediafiles/pantry/costco-<no>.png, like the hand-made pantry pictures; never raises
+
 Only public product pages are read (no private search API). Once the person confirms what an item
 is, its item number is remembered on the food (Food.product_info['costco_items']), so the next
 receipt never needs a lookup for it.
@@ -153,3 +156,48 @@ def product_words(name):
     """what the product is: 'Rio Mare Solid Light Tuna in Olive Oil' -> {rio, mare, solid, light, tuna}"""
     head = re.split(r'\s+(?:in|with|en|avec)\s+', clean_name(name), maxsplit=1, flags=re.I)[0]
     return set(words(head)) - PACK_WORDS
+
+
+def make_cutout(no, url):
+    """
+    download the product photo, flood-fill the white background from the edges to transparent, trim and save
+    it as /media/pantry/costco-<no>.png (about 760 px). Returns the media URL, or None if anything fails.
+    """
+    import os
+    from django.conf import settings
+    from PIL import Image, ImageDraw, ImageFilter
+    try:
+        no = re.sub(r'\D', '', str(no))[:10]
+        folder = os.path.join(settings.MEDIA_ROOT, 'pantry')
+        path = os.path.join(folder, f'costco-{no}.png')
+        media = f'{settings.MEDIA_URL.rstrip("/")}/pantry/costco-{no}.png'
+        if os.path.exists(path):
+            return media
+        from cookbook.helper.HelperFunctions import safe_request
+        r = safe_request('GET', url, headers={'User-Agent': UA}, timeout=20)
+        if r.status_code != 200 or len(r.content) > 15 * 1024 * 1024:
+            return None
+        im = Image.open(io.BytesIO(r.content)).convert('RGB')
+        im.thumbnail((900, 900), Image.LANCZOS)
+        w, h = im.size
+        probe, key = im.copy(), (255, 0, 255)
+        step = max(1, min(w, h) // 60)
+        edges = [(x, y) for x in range(0, w, step) for y in (0, h - 1)] + [(x, y) for y in range(0, h, step) for x in (0, w - 1)]
+        for xy in edges:
+            if sum(probe.getpixel(xy)) > 3 * 238:
+                ImageDraw.floodfill(probe, xy, key, thresh=14)
+        mask = Image.new('L', (w, h), 255)
+        mask.putdata([0 if px == key else 255 for px in probe.getdata()])
+        mask = mask.filter(ImageFilter.MinFilter(3)).filter(ImageFilter.GaussianBlur(0.8))
+        bbox = mask.point(lambda v: 255 if v > 20 else 0).getbbox()
+        if not bbox or (bbox[2] - bbox[0]) * (bbox[3] - bbox[1]) < w * h * .05:
+            return None  # nothing left: not a product-on-white photo
+        out = im.convert('RGBA')
+        out.putalpha(mask)
+        out = out.crop(bbox)
+        out.thumbnail((760, 760), Image.LANCZOS)
+        os.makedirs(folder, exist_ok=True)
+        out.save(path, optimize=True)
+        return media
+    except Exception:
+        return None

@@ -120,13 +120,16 @@
                             <v-btn v-if="g.items.length > 1 && g.items.every(c => !c.review.includes('amount'))" size="x-small" variant="text" :loading="g.busy" @click="noDateAll(g)">No dates for these</v-btn>
                         </h3>
                         <div v-for="c in g.items" :key="c.id" class="chk">
-                            <pantry-product-image small :src="c.food.image" />
+                            <pantry-product-image small :src="c.product?.image || c.food.image" />
                             <div class="chk-main">
-                                <div class="font-weight-medium chk-name">{{ c.food.name }}</div>
-                                <div class="text-caption text-medium-emphasis">{{ qtyText(c) }} · {{ fromWhere(c) }}<template v-if="c.expires"> · best before {{ fmtDay(c.expires) }}</template></div>
+                                <div class="font-weight-medium chk-name">{{ c.product?.name || c.food.name }}</div>
+                                <div class="text-caption text-medium-emphasis">
+                                    <template v-if="!c.review.includes('amount')">{{ c.product?.size || qtyText(c) }} · </template>{{ fromWhere(c) }}<template v-if="c.expires"> · best before {{ fmtDay(c.expires) }}</template>
+                                </div>
                                 <div v-if="c.review.includes('amount')" class="chk-amount">
-                                    <v-text-field v-model.number="c.amount" type="number" min="0" step="any" label="How much?" density="compact" hide-details class="needs" />
-                                    <v-select v-model="c.unit_id" :items="checkUnits" item-title="name" item-value="id" label="Unit" density="compact" hide-details />
+                                    <span class="text-body-2">{{ c.weighed ? 'Weight' : 'How many' }}</span>
+                                    <input v-model.number="c.amount" type="number" min="0" step="any" class="chk-amount__input" :placeholder="c.weighed ? 'e.g. 2.4' : ''" inputmode="decimal" :aria-label="c.weighed ? 'Weight' : 'How many'" />
+                                    <v-select v-model="c.unit_id" :items="checkUnits" item-title="name" item-value="id" density="compact" hide-details variant="plain" class="chk-amount__unit" aria-label="Unit" />
                                 </div>
                             </div>
                             <div class="chk-actions">
@@ -135,7 +138,7 @@
                                         <v-btn v-bind="props" variant="text" size="small" append-icon="fa-solid fa-chevron-down" class="chk-place" :aria-label="`Kept in ${placeName(c)}`">{{ placeName(c) }}</v-btn>
                                     </template>
                                     <v-list density="compact">
-                                        <v-list-item v-for="l in checkLocations" :key="l.id" :title="l.name" :active="l.id == c.location_id" @click="c.location_id = l.id" />
+                                        <v-list-item v-for="l in checkLocations" :key="l.id" :title="l.name" :active="l.id == c.location_id" @click="movePlace(c, l.id)" />
                                     </v-list>
                                 </v-menu>
                                 <v-menu v-model="c.calOpen" :close-on-content-click="false" location="bottom end">
@@ -255,7 +258,8 @@ type ReceiptRow = { line: string, item_no: string, name: string, price: number, 
     location_id: number | null, days: number | null, skip: boolean, check_amount: boolean, on: boolean, pick: any }
 type CheckRow = { id: number, food: { id: number, name: string, image: string }, amount: number, unit_id: number | null, location_id: number,
     expires: string | null, review: string[], note: string, days: number | null, added: string, saving?: boolean,
-    orig?: { amount: number, unit_id: number | null }, calOpen?: boolean, pick?: string | null, guess?: boolean }
+    orig?: { amount: number, unit_id: number | null }, calOpen?: boolean, pick?: string | null, guess?: boolean,
+    product?: { name: string, size: string, image: string } | null, weighed?: boolean, base?: { place: string, days: number | null } }
 
 const data = ref<{ foods: GroceryFood[], locations: { id: number, name: string }[], units: Unit[], today: string } | null>(null)
 const route = useRoute()
@@ -294,6 +298,14 @@ function rel(iso: string) {
     if (days < 60) return `in ${Math.round(days / 7)} weeks`
     if (days < 365) return `in ${Math.round(days / 30)} months`
     return `in ${Math.round(days / 365 * 10) / 10} years`.replace('.0 ', ' ')
+}
+// moving it (e.g. into the freezer after vacuum-sealing) changes how long it keeps, so the guess follows
+function movePlace(c: CheckRow, id: number) {
+    c.location_id = id
+    const here = placeName(c).toLowerCase(), base = c.base
+    if (!base) return
+    c.days = here == 'freezer' && base.place != 'Freezer' ? 180 : here != 'freezer' && base.place == 'Freezer' ? null : base.days
+    if (c.guess || !c.pick) { c.pick = c.days ? fromToday(c.days) : null; c.guess = !!c.days }
 }
 // picking a date (calendar or a preset) saves it straight away
 function pickDate(c: CheckRow, iso: string | null) {
@@ -352,8 +364,14 @@ async function loadChecks() {
     try {
         const r = await api('groceries/review/')
         // the date starts as Kitchen's guess (how long it usually keeps); Done accepts it, tapping it picks the real one
-        checks.value = r.items.map((c: CheckRow) => ({...c, orig: {amount: c.amount, unit_id: c.unit_id},
-            pick: c.expires || (c.days ? fromToday(c.days) : null), guess: !c.expires && !!c.days}))
+        const kg = r.units.find((u: Unit) => u.name == 'kg')?.id ?? null
+        checks.value = r.items.map((c: CheckRow) => {
+            const row: CheckRow = {...c, orig: {amount: c.amount, unit_id: c.unit_id},
+                pick: c.expires || (c.days ? fromToday(c.days) : null), guess: !c.expires && !!c.days}
+            // a weight still to enter starts empty, in kg (the receipt only knew "1 package")
+            if (c.review.includes('amount') && c.weighed) { row.amount = null as any; if (kg) row.unit_id = kg }
+            return row
+        })
         loadToCheck()
         checkUnits.value = r.units
         checkLocations.value = r.locations
@@ -439,7 +457,8 @@ async function saveCheck(c: CheckRow, expires: string | null) {
     error.value = ''
     const before = {amount: c.amount, unit_id: c.unit_id, location_id: c.location_id, review: c.review}
     try {
-        await api('groceries/review/', {entry_id: c.id, amount: c.amount, unit_id: c.unit_id, location_id: c.location_id, expires})
+        const amount = amountEdited(c) ? c.amount : null
+        await api('groceries/review/', {entry_id: c.id, amount, unit_id: amount == null ? undefined : c.unit_id, location_id: c.location_id, expires})
         if (c.review.includes('amount') && !amountEdited(c)) {
             // the date is saved, but the weight/count is still to check: it stays on the list for that
             c.review = ['amount']
@@ -458,6 +477,7 @@ async function saveCheck(c: CheckRow, expires: string | null) {
 }
 
 function amountEdited(c: CheckRow) {
+    if (c.amount == null || (c.amount as any) === '') return false
     return c.orig != undefined && (c.amount != c.orig.amount || c.unit_id != c.orig.unit_id)
 }
 
@@ -639,7 +659,11 @@ onMounted(load)
 .chk { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid rgba(var(--v-theme-on-surface), .07); }
 .chk-main { flex: 1 1 240px; min-width: 200px; }
 .chk-name { line-height: 1.25; }
-.chk-amount { display: grid; grid-template-columns: 120px 130px; gap: 8px; margin-top: 6px; }
+.chk-amount { display: inline-flex; align-items: center; gap: 8px; margin-top: 4px; padding: 2px 4px 2px 10px; border-radius: 8px; background: rgba(var(--v-theme-warning), .1); }
+.chk-amount__input { width: 92px; height: 30px; padding: 0 8px; border-radius: 6px; border: 1px solid rgba(var(--v-theme-on-surface), .2); background: rgb(var(--v-theme-surface)); color: inherit; font: inherit; }
+.chk-amount__input:focus { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: -1px; }
+.chk-amount__unit { width: 92px; flex: none; }
+.chk-amount__unit :deep(.v-field__input) { padding-top: 0; padding-bottom: 0; min-height: 30px; }
 .chk-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex: 0 0 auto; }
 .chk-place { text-transform: none; letter-spacing: 0; color: rgba(var(--v-theme-on-surface), .75); }
 .chk-date { text-transform: none; letter-spacing: 0; min-width: 190px; justify-content: flex-start; }

@@ -259,6 +259,16 @@ def _last(name):
     return ws[-1] if ws else ''
 
 
+WEIGHED_AISLES = {'Meat', 'Fish and Seafood', 'Produce', 'Deli'}
+
+
+def weighed(food, name):
+    """things usually bought by weight: their amount is worth checking on the To check list"""
+    aisle = (food.supermarket_category.name if food is not None and food.supermarket_category_id else None) or \
+        home_aisles.aisle_name(food or Food(name=name))
+    return aisle in WEIGHED_AISLES
+
+
 def remembered_costco(space):
     """Costco item number -> food, from items confirmed on earlier receipts"""
     out = {}
@@ -279,10 +289,40 @@ def remember_costco(space, food_id, item_no, product):
         items.append(no)
     info['costco_items'] = items
     if product.get('name'):
-        info.setdefault('costco', {})[no] = {k: str(product.get(k) or '')[:500] for k in ('name', 'url', 'image')}
+        old = (info.get('costco') or {}).get(no) or {}
+        info.setdefault('costco', {})[no] = {**{k: str(product.get(k) or '')[:500] for k in ('name', 'url', 'image')},
+                                             **({'cutout': old['cutout']} if old.get('cutout') else {})}
     # the store's photo stays with the item number only: pantry pictures are clean cut-outs (/media/pantry/*.png)
     food.product_info = info
     food.save(update_fields=['product_info'])
+    if product.get('image') and not ((info.get('costco') or {}).get(no) or {}).get('cutout'):
+        transaction.on_commit(lambda: _cutout_later(food.id, no, product['image']))
+
+
+def _cutout_later(food_id, no, url):
+    """make the product's cut-out in the background and remember it (and use it as the food's picture if it had none)"""
+    import threading
+
+    def run():
+        from django.db import close_old_connections
+        try:
+            media = home_receipt.make_cutout(no, url)
+            if not media:
+                return
+            f = Food.objects.filter(pk=food_id).first()
+            if f is None:
+                return
+            info = dict(f.product_info or {})
+            c = dict(info.get('costco') or {})
+            c[no] = {**(c.get(no) or {}), 'cutout': media}
+            info['costco'] = c
+            if not info.get('image'):
+                info.update({'image': media, 'image_source': (c[no].get('url') or ''), 'image_credit': 'Costco product photo, cut out'})
+            f.product_info = info
+            f.save(update_fields=['product_info'])
+        finally:
+            close_old_connections()
+    threading.Thread(target=run, daemon=True).start()
 
 
 @api_view(['POST'])
@@ -344,8 +384,8 @@ def receipt(request):
             'alternatives': [{'id': f.id, 'name': f.name} for f in alternatives[1:4]],
             'new_name': new_name[:128], 'amount': count, 'unit_id': (d['unit'] or {}).get('id') if count == 1 else (package.id if package else None),
             'location_id': d['location_id'], 'days': d['days'], 'skip': skip,
-            # unknown pack size or a weighed item: check the amount once it's put away
-            'check_amount': not found,
+            # sold by weight and not found online (fresh meat, produce): check the weight once it's put away
+            'check_amount': not found and weighed(food, new_name),
         })
     return Response({'store': parsed['store'], 'date': parsed['date'], 'note': note, 'items': rows,
                      'locations': [{'id': l.id, 'name': l.name} for l in locations.values()],
@@ -354,9 +394,29 @@ def receipt(request):
 
 # ---- To check -----------------------------------------------------------------------------------
 
+def bought_product(food):
+    """the store product most recently bought as this food (from a receipt): name, pack size, picture"""
+    info = food.product_info or {}
+    for no in reversed([str(x) for x in info.get('costco_items') or []]):
+        c = (info.get('costco') or {}).get(no)
+        if c and c.get('name'):
+            count, size = home_receipt.pack(c['name'])
+            return {'name': home_receipt.clean_name(c['name']), 'size': f'{count} × {size}' if count > 1 and size else (size or (f'{count}-pack' if count > 1 else '')),
+                    'image': c.get('cutout') or ''}
+    return None
+
+
 def review_row(e, locations, units):
     place, days = home_aisles.storage(e.food)
+    base = {'place': place, 'days': days}
+    here = (e.inventory_location.name if e.inventory_location_id else '').lower()
+    # the guess follows where it actually is: frozen keeps months; a freezer-food kept in the fridge has no safe guess
+    if here == 'freezer' and place != 'Freezer':
+        days = 180
+    elif here != 'freezer' and place == 'Freezer':
+        days = None
     return {'id': e.id, 'food': {'id': e.food_id, 'name': e.food.name, 'image': (e.food.product_info or {}).get('image') or ''},
+            'product': bought_product(e.food) if e.note else None, 'weighed': weighed(e.food, e.food.name), 'base': base,
             'amount': float(e.amount), 'unit_id': e.unit_id, 'location_id': e.inventory_location_id, 'expires': e.expires.isoformat() if e.expires else None,
             'review': [x for x in e.review.split(',') if x], 'note': e.note or '', 'days': days,
             'added': e.created_at.date().isoformat()}
@@ -368,7 +428,7 @@ def review(request):
     space = request.space
     if request.method == 'GET':
         locations, units, _, _ = context(space, request.user_space)
-        qs = InventoryEntry.objects.filter(space=space, amount__gt=0).exclude(review='').select_related('food', 'unit', 'inventory_location').order_by('-created_at', 'id')
+        qs = InventoryEntry.objects.filter(space=space, amount__gt=0).exclude(review='').select_related('food', 'food__supermarket_category', 'unit', 'inventory_location').order_by('-created_at', 'id')
         if request.query_params.get('count'):
             return Response({'count': qs.count()})
         return Response({'items': [review_row(e, locations, units) for e in qs[:200]],
