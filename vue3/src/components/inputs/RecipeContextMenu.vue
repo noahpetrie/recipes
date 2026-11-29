@@ -9,7 +9,7 @@
                     {{ $t('Edit') }}
                 </v-list-item>
                 <v-divider></v-divider>
-                <v-list-item :prepend-icon="recipe.lastCooked ? 'fa-solid fa-rotate-right' : 'fa-solid fa-check'" @click="markMade(recipe, servings)">
+                <v-list-item :prepend-icon="recipe.lastCooked ? 'fa-solid fa-rotate-right' : 'fa-solid fa-check'" @click="cookedOpen = true">
                     {{ recipe.lastCooked ? 'Made it again' : 'I’ve made this' }}
                 </v-list-item>
                 <v-list-item prepend-icon="fa-regular fa-calendar-plus" @click="mealPlanDialog = true">
@@ -48,6 +48,7 @@
         </v-menu>
     </v-btn>
 
+    <cooked-dialog v-model="cookedOpen" :recipe-id="recipe.id" :servings="servings" :title="recipe.name" @done="(recipe as any).lastCooked = new Date()"></cooked-dialog>
     <model-edit-dialog model="MealPlan" :itemDefaults="{recipe: recipe, servings: recipe.servings}" :close-after-create="false" :close-after-save="false"
                        v-model="mealPlanDialog"></model-edit-dialog>
 
@@ -66,7 +67,7 @@ import {useFileApi} from "@/composables/useFileApi.ts";
 import {useI18n} from "vue-i18n";
 import {openScanPanel} from "@/composables/useScan";
 import AddToBookDialog from "@/components/dialogs/AddToBookDialog.vue";
-import {markMade} from "@/composables/useMade";
+import CookedDialog from "@/components/dialogs/CookedDialog.vue";
 
 const router = useRouter()
 const {t} = useI18n()
@@ -79,6 +80,7 @@ const props = defineProps({
 })
 
 const mealPlanDialog = ref(false)
+const cookedOpen = ref(false)
 
 // home: right-click on a recipe card opens this menu where the pointer is
 const menu = ref(false)

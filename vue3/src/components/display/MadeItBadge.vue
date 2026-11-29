@@ -16,6 +16,7 @@
                 <v-list-item prepend-icon="fa-solid fa-rotate-right" title="Made it again" subtitle="Log today’s cook" @click="mark" />
             </v-list>
         </v-menu>
+        <cooked-dialog v-model="cookedOpen" :recipe-id="recipe.id" :servings="servings" :title="recipe.name" @done="madeNow"></cooked-dialog>
     </span>
     <template v-else>
         <v-chip v-if="made" :size="size" label color="success" variant="tonal" prepend-icon="fa-solid fa-check" :title="`Last made ${date}`">Made</v-chip>
@@ -27,7 +28,7 @@
 import {computed, PropType, ref} from 'vue'
 import {DateTime} from "luxon";
 import {Recipe, RecipeOverview} from "@/openapi";
-import {markMade} from "@/composables/useMade";
+import CookedDialog from "@/components/dialogs/CookedDialog.vue";
 
 const props = defineProps({
     recipe: {type: Object as PropType<Recipe | RecipeOverview>, required: true},
@@ -41,11 +42,10 @@ const saving = ref(false)
 const made = computed(() => props.recipe.lastCooked != null)
 const date = computed(() => props.recipe.lastCooked ? DateTime.fromJSDate(new Date(props.recipe.lastCooked)).toLocaleString(DateTime.DATE_MED) : '')
 
-async function mark() {
-    saving.value = true
-    await markMade(props.recipe, props.servings)
-    saving.value = false
-}
+// "Mark made" asks what to take from the pantry first (it can also just log the cook)
+const cookedOpen = ref(false)
+function mark() { cookedOpen.value = true }
+function madeNow() { (props.recipe as any).lastCooked = new Date() }
 </script>
 
 <style scoped>

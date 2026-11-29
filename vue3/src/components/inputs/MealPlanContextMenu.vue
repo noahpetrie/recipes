@@ -7,6 +7,7 @@
     <v-menu v-model="menu" :target="point" :location="pointerOpened ? 'bottom start' : 'bottom end'" close-on-content-click>
             <v-list density="compact">
                 <div class="home-menu-label">{{ planName }} · {{ shortDate }}</div>
+                <v-list-item prepend-icon="fa-solid fa-fire-burner" @click="cookedOpen = true">Cooked it</v-list-item>
                 <v-list-item v-if="plan.recipe" prepend-icon="fa-regular fa-file-lines" :to="recipeRoute">
                     {{ $t('HomeOpenRecipe', 'Open recipe') }}
                 </v-list-item>
@@ -49,6 +50,8 @@
             </v-list>
     </v-menu>
 
+    <cooked-dialog v-model="cookedOpen" :plan-id="plan.id" :title="planName"></cooked-dialog>
+
     <v-dialog v-model="confirmDelete" max-width="420">
         <v-card class="pa-2">
             <v-card-title class="text-h6 pb-1">{{ $t('HomeRemoveMealQ', 'Remove this meal?') }}</v-card-title>
@@ -83,6 +86,7 @@ import AddToShoppingDialog from "@/components/dialogs/AddToShoppingDialog.vue";
 import AddToBookDialog from "@/components/dialogs/AddToBookDialog.vue";
 import {useMealPlanStore} from "@/stores/MealPlanStore";
 import {useI18n} from "vue-i18n";
+import CookedDialog from "@/components/dialogs/CookedDialog.vue";
 
 const {t} = useI18n()
 
@@ -100,6 +104,7 @@ function openFromButton(e: MouseEvent) {
     pointerOpened.value = false
     menu.value = true
 }
+const cookedOpen = ref(false)
 const confirmDelete = ref(false)
 const deleting = ref(false)
 

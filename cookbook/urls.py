@@ -7,7 +7,7 @@ from rest_framework import routers
 
 from cookbook.version_info import TANDOOR_VERSION
 from recipes.settings import PLUGINS
-from .views import api, telegram, views, import_export, home_pantry, home_clip, home_cook, home_groceries, home_restock, home_origins, home_equipment
+from .views import api, telegram, views, import_export, home_pantry, home_clip, home_cook, home_groceries, home_restock, home_origins, home_equipment, home_cooked
 
 
 # extend DRF default router class to allow including additional routers
@@ -125,6 +125,10 @@ urlpatterns = [
     path('api/home/groceries/match/', home_groceries.match, name='api_home_groceries_match'),
     path('api/home/groceries/receipt/', home_groceries.receipt, name='api_home_groceries_receipt'),
     path('api/home/groceries/review/', home_groceries.review, name='api_home_groceries_review'),
+    # home fork: "Cooked it" takes what was used out of the pantry; expiring feeds the morning notification
+    path('api/home/cooked/preview/', home_cooked.preview, name='api_home_cooked_preview'),
+    path('api/home/cooked/', home_cooked.cooked, name='api_home_cooked'),
+    path('api/home/expiring/', home_cooked.expiring, name='api_home_expiring'),
     # home fork: restock suggestions, store links, "I have it" (cookbook/views/home_restock.py)
     path('api/home/restock/', home_restock.restock, name='api_home_restock'),
     path('api/home/store-links/', home_restock.store_links, name='api_home_store_links'),
