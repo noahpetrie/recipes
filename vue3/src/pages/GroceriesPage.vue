@@ -112,7 +112,7 @@
                 </template>
 
                 <template v-else-if="mode == 'check'">
-                    <p class="text-body-2 text-medium-emphasis mb-3">Tap when each one is best before; it saves straight away. Grouped by where it’s kept, so you can go shelf by shelf.</p>
+                    <p class="text-body-2 text-medium-emphasis mb-3">Check the date on each package: tap <b>Done</b> if Kitchen’s guess (dashed) is right, or tap the date to change it.</p>
                     <p v-if="checks.length == 0" class="text-medium-emphasis">Nothing to check. 🎉</p>
                     <section v-for="g in checkGroups" :key="g.id" class="mb-5">
                         <h3 class="aisle chk-group">
@@ -130,23 +130,32 @@
                                 </div>
                             </div>
                             <div class="chk-actions">
-                                <div class="chk-dates">
-                                    <v-select v-model="c.location_id" :items="checkLocations" item-title="name" item-value="id" density="compact" hide-details variant="outlined" class="chk-place" aria-label="Kept in" />
-                                    <v-btn v-if="c.days" size="small" color="primary" variant="tonal" :loading="c.saving" :title="`Best before ${fmtDay(fromToday(c.days))}`" @click="saveCheck(c, fromToday(c.days))">≈ {{ keeps(c.days) }}</v-btn>
-                                    <v-btn v-for="q in quickDates" :key="q.label" size="small" variant="outlined" :disabled="c.saving" :title="`Best before ${fmtDay(fromToday(q.days))}`" @click="saveCheck(c, fromToday(q.days))">{{ q.label }}</v-btn>
-                                    <v-menu v-model="c.calOpen" :close-on-content-click="false" location="bottom end">
-                                        <template #activator="{props}">
-                                            <v-btn v-bind="props" size="small" variant="outlined" :disabled="c.saving" aria-label="Pick the best-before date" title="Pick a date">
-                                                <v-icon icon="fa-regular fa-calendar" size="small" />
-                                            </v-btn>
-                                        </template>
-                                        <v-card class="chk-cal-card" elevation="8">
-                                            <v-date-picker :min="today" :model-value="c.expires ? new Date(c.expires + 'T12:00:00') : undefined" hide-header show-adjacent-months color="primary"
-                                                           @update:model-value="(d: any) => { c.calOpen = false; saveCheck(c, isoDay(d)) }" />
-                                        </v-card>
-                                    </v-menu>
-                                    <v-btn size="small" variant="text" :disabled="c.saving" @click="saveCheck(c, null)">No date</v-btn>
-                                </div>
+                                <v-menu location="bottom end">
+                                    <template #activator="{props}">
+                                        <v-btn v-bind="props" variant="text" size="small" append-icon="fa-solid fa-chevron-down" class="chk-place" :aria-label="`Kept in ${placeName(c)}`">{{ placeName(c) }}</v-btn>
+                                    </template>
+                                    <v-list density="compact">
+                                        <v-list-item v-for="l in checkLocations" :key="l.id" :title="l.name" :active="l.id == c.location_id" @click="c.location_id = l.id" />
+                                    </v-list>
+                                </v-menu>
+                                <v-menu v-model="c.calOpen" :close-on-content-click="false" location="bottom end">
+                                    <template #activator="{props}">
+                                        <v-btn v-bind="props" variant="outlined" class="chk-date" :class="{'chk-date--guess': c.guess && c.pick}" :disabled="c.saving"
+                                               prepend-icon="fa-regular fa-calendar" :title="c.guess && c.pick ? 'Kitchen’s guess; tap to pick the date on the package' : 'Best before'">
+                                            <template v-if="c.pick">{{ fmtDay(c.pick) }}<span class="chk-rel">· {{ rel(c.pick) }}</span></template>
+                                            <template v-else>Add date</template>
+                                        </v-btn>
+                                    </template>
+                                    <v-card class="chk-cal-card" elevation="8">
+                                        <v-date-picker :min="today" :model-value="c.pick ? new Date(c.pick + 'T12:00:00') : undefined" hide-header show-adjacent-months color="primary"
+                                                       @update:model-value="(d: any) => pickDate(c, isoDay(d))" />
+                                        <div class="chk-presets">
+                                            <v-chip v-for="q in quickDates" :key="q.label" size="small" variant="outlined" @click="pickDate(c, fromToday(q.days))">{{ q.label }}</v-chip>
+                                            <v-chip size="small" variant="text" @click="pickDate(c, null)">No date</v-chip>
+                                        </div>
+                                    </v-card>
+                                </v-menu>
+                                <v-btn color="primary" :variant="c.pick ? 'flat' : 'outlined'" class="chk-done" :loading="c.saving" @click="saveCheck(c, c.pick ?? null)">{{ c.pick ? 'Done' : 'No date' }}</v-btn>
                             </div>
                         </div>
                     </section>
@@ -246,7 +255,7 @@ type ReceiptRow = { line: string, item_no: string, name: string, price: number, 
     location_id: number | null, days: number | null, skip: boolean, check_amount: boolean, on: boolean, pick: any }
 type CheckRow = { id: number, food: { id: number, name: string, image: string }, amount: number, unit_id: number | null, location_id: number,
     expires: string | null, review: string[], note: string, days: number | null, added: string, saving?: boolean,
-    orig?: { amount: number, unit_id: number | null }, calOpen?: boolean }
+    orig?: { amount: number, unit_id: number | null }, calOpen?: boolean, pick?: string | null, guess?: boolean }
 
 const data = ref<{ foods: GroceryFood[], locations: { id: number, name: string }[], units: Unit[], today: string } | null>(null)
 const route = useRoute()
@@ -258,7 +267,8 @@ const rcpt = ref<{ store: string, date: string, note: string, items: ReceiptRow[
 const checks = ref<CheckRow[]>([])
 const checkUnits = ref<Unit[]>([])
 const checkLocations = ref<Place[]>([])
-const quickDates = [{label: '1 week', days: 7}, {label: '1 month', days: 30}, {label: '6 months', days: 182}]
+const quickDates = [{label: '3 days', days: 3}, {label: '1 week', days: 7}, {label: '2 weeks', days: 14}, {label: '1 month', days: 30},
+    {label: '3 months', days: 91}, {label: '6 months', days: 182}, {label: '1 year', days: 365}]
 const checkedNow = ref<(CheckRow & { before: { amount: number, unit_id: number | null, location_id: number, review: string[] } })[]>([])
 const today = new Date().toISOString().slice(0, 10)
 const PLACE_ORDER = ['fridge', 'freezer', 'pantry']
@@ -273,6 +283,25 @@ const checkGroups = computed(() => {
     const rank = (n: string) => { const i = PLACE_ORDER.indexOf(n.toLowerCase()); return i < 0 ? 9 : i }
     return groups.sort((a, b) => rank(a.name) - rank(b.name))
 })
+function placeName(c: CheckRow) {
+    return checkLocations.value.find(l => l.id == c.location_id)?.name ?? 'Place'
+}
+function rel(iso: string) {
+    const days = Math.round((new Date(iso + 'T12:00:00').getTime() - new Date(today + 'T12:00:00').getTime()) / 86400000)
+    if (days <= 0) return 'today'
+    if (days == 1) return 'tomorrow'
+    if (days < 14) return `in ${days} days`
+    if (days < 60) return `in ${Math.round(days / 7)} weeks`
+    if (days < 365) return `in ${Math.round(days / 30)} months`
+    return `in ${Math.round(days / 365 * 10) / 10} years`.replace('.0 ', ' ')
+}
+// picking a date (calendar or a preset) saves it straight away
+function pickDate(c: CheckRow, iso: string | null) {
+    c.calOpen = false
+    c.pick = iso
+    c.guess = false
+    saveCheck(c, iso)
+}
 function isoDay(d: Date) {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
@@ -322,7 +351,9 @@ async function load() {
 async function loadChecks() {
     try {
         const r = await api('groceries/review/')
-        checks.value = r.items.map((c: CheckRow) => ({...c, orig: {amount: c.amount, unit_id: c.unit_id}}))
+        // the date starts as Kitchen's guess (how long it usually keeps); Done accepts it, tapping it picks the real one
+        checks.value = r.items.map((c: CheckRow) => ({...c, orig: {amount: c.amount, unit_id: c.unit_id},
+            pick: c.expires || (c.days ? fromToday(c.days) : null), guess: !c.expires && !!c.days}))
         loadToCheck()
         checkUnits.value = r.units
         checkLocations.value = r.locations
@@ -609,17 +640,23 @@ onMounted(load)
 .chk-main { flex: 1 1 240px; min-width: 200px; }
 .chk-name { line-height: 1.25; }
 .chk-amount { display: grid; grid-template-columns: 120px 130px; gap: 8px; margin-top: 6px; }
-.chk-actions { display: flex; align-items: center; justify-content: flex-end; flex: 0 1 auto; }
-.chk-place { width: 118px; flex: none; margin-right: 4px; }
-.chk-dates { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+.chk-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex: 0 0 auto; }
+.chk-place { text-transform: none; letter-spacing: 0; color: rgba(var(--v-theme-on-surface), .75); }
+.chk-date { text-transform: none; letter-spacing: 0; min-width: 190px; justify-content: flex-start; }
+.chk-date--guess { border-style: dashed; color: rgba(var(--v-theme-on-surface), .7); }
+.chk-rel { margin-left: 6px; color: rgba(var(--v-theme-on-surface), .55); font-weight: 400; }
+.chk-done { min-width: 92px; }
+.chk-presets { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 16px 14px; max-width: 328px; }
 .chk-cal-card { border-radius: 12px; overflow: hidden; }
 .done-list summary { cursor: pointer; color: rgba(var(--v-theme-on-surface), .7); }
 .done-row { display: flex; align-items: center; gap: 8px; min-height: 36px; border-bottom: 1px solid rgba(var(--v-theme-on-surface), .06); }
 @media (max-width: 700px) {
     .chk { flex-wrap: wrap; align-items: flex-start; }
     .chk-main { flex-basis: calc(100% - 56px); }
-    .chk-actions { width: 100%; justify-content: flex-start; padding-left: 52px; }
-    .chk-dates { justify-content: flex-start; }
+    .chk-actions { width: 100%; justify-content: flex-start; gap: 6px; flex-wrap: nowrap; }
+    .chk-date { min-width: 0; flex: 1 1 auto; padding: 0 10px; }
+    .chk-done { min-width: 0; padding: 0 14px; }
+    .chk-place { padding: 0 4px; min-width: 0; }
 }
 .needs :deep(.v-field) { background: rgba(var(--v-theme-warning), .08); }
 .cart-item { padding: 12px 0; border-top: 1px solid rgba(var(--v-theme-on-surface), .08); }
