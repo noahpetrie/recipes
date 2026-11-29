@@ -3,10 +3,7 @@
         <header class="page-header">
             <div class="d-flex align-center ga-4">
                 <v-avatar rounded color="primary" variant="tonal" size="48"><v-icon icon="fa-solid fa-basket-shopping" /></v-avatar>
-                <div>
-                    <h1 class="text-h4 font-weight-bold">Add groceries</h1>
-                    <p class="text-body-2 text-medium-emphasis mt-1">Put a whole shop away at once. Where things go and when they expire are filled in for you.</p>
-                </div>
+                <h1 class="text-h4 font-weight-bold">Add groceries</h1>
             </div>
         </header>
 
