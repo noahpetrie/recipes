@@ -9,7 +9,11 @@
         <v-card-text class="pa-0">
             <div class="d-flex flex-row align-items-center">
                 <div class="flex-column" v-if="detailedItems">
-                    <recipe-image :height="itemHeight" :width="itemHeight" :recipe="mealPlan.recipe"></recipe-image>
+                    <!-- home: a plan for a pantry product (no recipe) shows the product's cut-out -->
+                    <div v-if="!mealPlan.recipe && mealPlan.foodImage" class="cal-food-image" :style="{height: itemHeight, width: itemHeight}">
+                        <img :src="mealPlan.foodImage" alt="" loading="lazy"/>
+                    </div>
+                    <recipe-image v-else :height="itemHeight" :width="itemHeight" :recipe="mealPlan.recipe"></recipe-image>
                 </div>
                 <div class="flex-column flex-grow-1 pa-1 cal-item-text">
                     <span class="font-light" :class="{'three-line-text': detailedItems,'one-line-text': !detailedItems,}">
@@ -77,6 +81,12 @@ const itemTitle = computed(() => {
 </script>
 
 <style scoped>
+.cal-food-image {
+    display: flex; align-items: center; justify-content: center; padding: 6px;
+    background: rgb(var(--v-theme-surface));
+}
+.cal-food-image img { max-width: 100%; max-height: 100%; object-fit: contain; }
+
 /* home: let long recipe names wrap instead of running off the card */
 .cal-item-text {
     min-width: 0;
