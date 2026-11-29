@@ -1714,8 +1714,17 @@ class MealPlanSerializer(SpacedModelSerializer, WritableNestedModelSerializer, V
     servings = CustomDecimalField()
     shopping = serializers.SerializerMethodField('in_shopping')
     addshopping = serializers.BooleanField(write_only=True, required=False)
+    # home fork: a plan without a recipe that names a pantry food ("Rana French Onion Ravioli Kit") shows its picture
+    food_image = serializers.SerializerMethodField('get_food_image')
 
     to_date = serializers.DateTimeField(required=False)
+
+    @extend_schema_field(str)
+    def get_food_image(self, obj):
+        if obj.recipe_id or not (obj.title or '').strip():
+            return ''
+        food = Food.objects.filter(space=obj.space, name__iexact=obj.title.strip()).only('product_info').first()
+        return ((food.product_info or {}).get('image') or '') if food else ''
 
     @extend_schema_field(str)
     def get_note_markdown(self, obj):
@@ -1783,7 +1792,7 @@ class MealPlanSerializer(SpacedModelSerializer, WritableNestedModelSerializer, V
         fields = (
             'id', 'title', 'recipe', 'servings', 'note', 'note_markdown',
             'from_date', 'to_date', 'meal_type', 'created_by', 'recipe_name',
-            'meal_type_name', 'shopping', 'addshopping'
+            'meal_type_name', 'shopping', 'addshopping', 'food_image'
         )
         read_only_fields = ('created_by',)
 

@@ -38,6 +38,7 @@
                                  :draggable="mouse" @dragstart="dragStart(p, $event)" @dragend="dragEnd">
                         <template #prepend>
                             <recipe-thumb v-if="p.recipe" :src="p.recipe.image" :size="40" class="me-3" />
+                            <div v-else-if="p.foodImage" class="mp-icon mp-icon--food me-3"><img :src="p.foodImage" alt="" loading="lazy" /></div>
                             <div v-else class="mp-icon me-3"><v-icon icon="fa-regular fa-note-sticky" size="small" /></div>
                         </template>
                         <v-list-item-title class="mp-title">{{ p.recipe ? p.recipe.name : p.title }}</v-list-item-title>
@@ -182,9 +183,9 @@ function dragGhost(p: MealPlan): HTMLElement {
     const el = document.createElement('div')
     el.className = 'mp-ghost'
     const name = p.recipe?.name || (isAway(p) ? `Away${awayPlace(p) ? ' · ' + awayPlace(p) : ''}` : p.title) || ''
-    if (p.recipe?.image) {
+    if (p.recipe?.image || p.foodImage) {
         const img = document.createElement('img')
-        img.src = p.recipe.image
+        img.src = (p.recipe?.image || p.foodImage)!
         el.appendChild(img)
     } else {
         const icon = document.createElement('i')
@@ -265,6 +266,8 @@ function clickMealPlan(plan: MealPlan) {
 .mp-day.drop-target { border-color: rgb(var(--v-theme-primary)) !important; background: rgba(var(--v-theme-primary), .06); }
 .mp-day [draggable="true"] { cursor: grab; }
 .mp-empty { flex: 1; display: flex; align-items: center; justify-content: center; padding: 14px 8px; }
+.mp-icon--food { background: rgb(var(--v-theme-surface)); box-shadow: 0 0 0 1px rgba(var(--v-theme-on-surface), .06) inset; }
+.mp-icon--food img { width: 100%; height: 100%; object-fit: contain; padding: 3px; }
 .mp-icon { width: 40px; height: 40px; flex: 0 0 40px; border-radius: 8px; display: flex; align-items: center; justify-content: center; background: rgba(var(--v-theme-on-surface), .06); color: rgba(var(--v-theme-on-surface), .55); }
 
 /* two lines for long recipe names instead of "Butter Chicken (…" */

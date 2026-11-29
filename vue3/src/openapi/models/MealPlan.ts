@@ -71,6 +71,12 @@ export interface MealPlan {
      */
     readonly noteMarkdown: string;
     /**
+     * home fork: picture of the pantry food a recipe-less plan is named after
+     * @type {string}
+     * @memberof MealPlan
+     */
+    readonly foodImage?: string;
+    /**
      * 
      * @type {Date}
      * @memberof MealPlan
@@ -151,6 +157,7 @@ export function MealPlanFromJSONTyped(json: any, ignoreDiscriminator: boolean): 
         'servings': json['servings'],
         'note': json['note'] == null ? undefined : json['note'],
         'noteMarkdown': json['note_markdown'],
+        'foodImage': json['food_image'] ?? '',
         'fromDate': (new Date(json['from_date'])),
         'toDate': json['to_date'] == null ? undefined : (new Date(json['to_date'])),
         'mealType': MealTypeFromJSON(json['meal_type']),
@@ -166,7 +173,7 @@ export function MealPlanToJSON(json: any): MealPlan {
     return MealPlanToJSONTyped(json, false);
 }
 
-export function MealPlanToJSONTyped(value?: Omit<MealPlan, 'note_markdown'|'created_by'|'recipe_name'|'meal_type_name'|'shopping'> | null, ignoreDiscriminator: boolean = false): any {
+export function MealPlanToJSONTyped(value?: Omit<MealPlan, 'note_markdown'|'created_by'|'recipe_name'|'meal_type_name'|'shopping'|'foodImage'> | null, ignoreDiscriminator: boolean = false): any {
     if (value == null) {
         return value;
     }
