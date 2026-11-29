@@ -1,9 +1,13 @@
 """
 home fork: what to buy again, where to buy it, and "I have it".
 
-  GET  /api/home/restock/       foods that are due again by how often they're bought (product_info.orders
-                                dates from past store orders), not in stock and not on the shopping list;
-                                fresh ones are held back when the meal plan shows you away soon
+  GET  /api/home/restock/       foods that are due again by how often they're bought, not in stock and not on
+                                the shopping list; fresh ones are held back when the meal plan shows you away
+                                soon. A purchase is a date from past store orders (product_info.orders) or a
+                                day something was added to the pantry (receipt import, Add groceries, restock
+                                scans; days with more than BULK_DAY adds are imports or counts and don't count).
+                                Foods overdue by far more than their usual gap are "lapsed" (probably bought
+                                elsewhere now, or not at all), listed apart from what's due.
   GET  /api/home/store-links/   {food id: {name, url, image}} the store product usually bought, for each
                                 food on the shopping list (Loblaws links built from the order's product code)
   POST /api/home/have/          {food_id} "I have it": books a sensible amount into the pantry (enough for
@@ -16,18 +20,22 @@ import statistics
 
 from django.db import transaction
 from django.db.models import Q
+from django.db.models.functions import TruncDate
 from django.utils import timezone
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 
 from cookbook.helper import home_aisles
-from cookbook.models import Food, Ingredient, InventoryEntry, InventoryLocation, MealPlan, ShoppingListEntry, Unit
+from cookbook.models import Food, Ingredient, InventoryEntry, InventoryLocation, InventoryLog, MealPlan, ShoppingListEntry, Unit
 from cookbook.views import home_pantry
 from cookbook.views.home_pantry import PERMS, get_obj, num
 
 AWAY = re.compile(r'travel|away|trip|vacation|holiday|cottage|out of town', re.I)
 AWAY_SOON_DAYS = 4      # fresh food bought now would sit through an absence starting this soon
 FRESH_DAYS = 21         # keeps this many days or fewer: fresh
+BULK_DAY = 40           # more pantry adds than this in one day: an import or a stock count, not a shop
+LAPSED_FACTOR = 2       # gone more than 2 usual gaps (and at least LAPSED_MIN_DAYS past due): lapsed. Online orders
+LAPSED_MIN_DAYS = 21    # stopped in Sept 2026 (in-person shopping since), so old order dates alone go stale fast
 
 
 def _orders(food):
@@ -71,26 +79,57 @@ def link_json(food, order):
             'image': order.get('image') or (food.product_info or {}).get('image') or ''}
 
 
+def pantry_purchases(space):
+    """top food path -> set of dates something in that group was added to the pantry (bulk days left out)"""
+    adds = InventoryLog.objects.filter(space=space, booking_type=InventoryLog.B_ADD, old_amount=0) \
+        .annotate(day=TruncDate('created_at')).values_list('day', 'entry__food__path')
+    rows = [(d, p) for d, p in adds if d and p]
+    per_day = {}
+    for d, _ in rows:
+        per_day[d] = per_day.get(d, 0) + 1
+    out = {}
+    for d, p in rows:
+        if per_day[d] <= BULK_DAY:
+            out.setdefault(_top(p), set()).add(d)
+    return out
+
+
+def costco_link(foods):
+    """a remembered Costco product (receipt import) when there are no store orders"""
+    for f in foods:
+        info = f.product_info or {}
+        for no in reversed(info.get('costco_items') or []):
+            c = (info.get('costco') or {}).get(str(no))
+            if c and c.get('name'):
+                return f, {'name': c['name'], 'url': c.get('url') or '', 'image': c.get('image') or info.get('image') or '', 'store': 'Costco'}
+    return None, None
+
+
 @api_view(['GET'])
 @permission_classes(PERMS)
 def restock(request):
     space = request.space
     today = timezone.localdate()
-    bought = [f for f in Food.objects.filter(space=space, product_info__has_key='orders').select_related('supermarket_category')]
+    pantry = pantry_purchases(space)
     groups = {}
-    for f in bought:
+    for f in Food.objects.filter(space=space).filter(Q(product_info__has_key='orders') | Q(product_info__has_key='costco_items')) \
+            .select_related('supermarket_category'):
         groups.setdefault(_top(f.path), []).append(f)
+    for path in pantry:
+        groups.setdefault(path, [])
     stocked = {_top(p) for p in InventoryEntry.objects.filter(space=space, amount__gt=0).values_list('food__path', flat=True) if p}
     listed = {_top(p) for p in ShoppingListEntry.objects.filter(space=space, checked=False).values_list('food__path', flat=True) if p}
     tops = {f.path: f for f in Food.objects.filter(space=space, path__in=groups.keys()).select_related('supermarket_category')}
     away = away_soon(space)
 
-    items = []
+    items, lapsed = [], []
     for path, foods in groups.items():
         top = tops.get(path)
         if top is None or path in stocked or path in listed:
             continue
-        days = sorted({datetime.date.fromisoformat(d) for f in foods for o in _orders(f) for d in (o.get('dates') or [o.get('last')]) if d})
+        days = {datetime.date.fromisoformat(d) for f in foods for o in _orders(f) for d in (o.get('dates') or [o.get('last')]) if d}
+        days |= pantry.get(path, set())
+        days = sorted(days)
         if len(days) < 3 or (today - days[-1]).days > 400:
             continue
         every = statistics.median((b - a).days for a, b in zip(days, days[1:]))
@@ -100,17 +139,25 @@ def restock(request):
         keeps = home_aisles.storage(top)[1]
         fresh = keeps is not None and keeps <= FRESH_DAYS
         product, order = best_order(foods)
-        items.append({
+        if order is None:
+            product, order = costco_link(foods)
+        product, order = product or top, order or {}
+        item = {
             'food': {'id': top.id, 'name': top.name, 'image': order.get('image') or (product.product_info or {}).get('image') or (top.product_info or {}).get('image') or '',
                      'aisle': top.supermarket_category.name if top.supermarket_category_id else None},
             'product': link_json(product, order),
-            'every_days': round(every), 'since_days': since, 'last_bought': days[-1].isoformat(),
+            'every_days': round(every), 'since_days': since, 'overdue_days': max(0, round(since - every)), 'last_bought': days[-1].isoformat(),
             'times': len(days), 'recent': sum(1 for d in days if (today - d).days <= 365),
             'fresh': fresh, 'hold': bool(away and fresh),
-        })
-    # most overdue first, among things still bought this year
+        }
+        if since > every * LAPSED_FACTOR and since - every >= LAPSED_MIN_DAYS:
+            lapsed.append(item)
+        elif item['recent']:
+            items.append(item)
+    # most overdue first (relative to how often it's bought), regulars before occasional buys
     items.sort(key=lambda i: (i['hold'], -min(i['since_days'] / i['every_days'], 4) * (1 + min(i['recent'], 10) / 10)))
-    return Response({'away': away, 'items': [i for i in items if i['recent']][:24]})
+    lapsed.sort(key=lambda i: i['since_days'])
+    return Response({'away': away, 'items': items[:24], 'lapsed': lapsed[:40]})
 
 
 @api_view(['GET'])

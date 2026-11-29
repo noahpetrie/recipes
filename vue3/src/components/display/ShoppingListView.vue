@@ -3,7 +3,8 @@
     <header class="shop-header" v-if="props.mealPlanId == undefined">
         <h1 class="text-h4 font-weight-bold">{{ $t('Shopping') }}</h1>
         <p class="text-body-2 text-medium-emphasis mt-1">
-            {{ useShoppingStore().totalFoods == 0 ? 'Nothing to get right now.' : `${useShoppingStore().totalFoods} ${useShoppingStore().totalFoods == 1 ? 'item' : 'items'} to get` }}
+            <template v-if="useShoppingStore().totalFoods > 0">{{ useShoppingStore().totalFoods }} {{ useShoppingStore().totalFoods == 1 ? 'item' : 'items' }} to get</template>
+            <template v-else>Your list is empty<template v-if="restockDue">, but {{ restockDue }} {{ restockDue == 1 ? 'thing you buy regularly looks' : 'things you buy regularly look' }} due</template>.</template>
         </p>
     </header>
     <v-tabs v-model="currentTab" v-if="!selectEnabled && props.mealPlanId == undefined">
@@ -350,6 +351,7 @@
 
 <script setup lang="ts">
 import HomeRestock from "@/components/display/HomeRestock.vue";
+import {restockDue} from '@/composables/useHomeShop'
 import {loadStoreLinks} from "@/composables/useHomeShop";
 
 import {computed, onMounted, ref, shallowRef, toRef, watch} from "vue";

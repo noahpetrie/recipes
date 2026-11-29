@@ -7,6 +7,8 @@ export type StoreLink = { name: string, url: string, store: string, image: strin
 
 /** food id -> the store product usually bought for it, for foods on the shopping list */
 export const storeLinks = ref<Record<number, StoreLink>>({})
+// home: how many regulars look due (Due to restock), for the Shopping page's header line
+export const restockDue = ref(0)
 
 export async function homeApi(path: string, body?: any) {
     const {getDjangoUrl} = useDjangoUrls()

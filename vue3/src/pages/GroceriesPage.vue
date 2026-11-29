@@ -23,8 +23,8 @@
         </v-alert>
 
         <v-row>
-            <v-col cols="12" :md="mode == 'receipt' || mode == 'check' ? 12 : 7" :lg="mode == 'receipt' || mode == 'check' ? 9 : 7">
-                <v-btn-toggle v-model="mode" mandatory class="home-segmented mb-4 flex-wrap">
+            <v-col cols="12" :md="mode == 'receipt' || mode == 'check' ? 12 : 7" :lg="mode == 'receipt' ? 9 : mode == 'check' ? 12 : 7" :xl="mode == 'check' ? 10 : undefined">
+                <v-btn-toggle v-model="mode" mandatory class="home-segmented groceries-tabs mb-4">
                     <v-btn value="pick" prepend-icon="fa-solid fa-list-check">Pick items</v-btn>
                     <v-btn value="receipt" prepend-icon="fa-solid fa-file-invoice">Upload a receipt</v-btn>
                     <v-btn value="paste" prepend-icon="fa-solid fa-receipt">Paste</v-btn>
@@ -113,34 +113,47 @@
                 </template>
 
                 <template v-else-if="mode == 'check'">
-                    <p class="text-body-2 text-medium-emphasis mb-3">Things from a receipt that still need a best-before date or an amount. Fill them in as you put things away.</p>
+                    <p class="text-body-2 text-medium-emphasis mb-3">Tap when each one is best before; it saves straight away. Grouped by where it’s kept, so you can go shelf by shelf.</p>
                     <p v-if="checks.length == 0" class="text-medium-emphasis">Nothing to check. 🎉</p>
-                    <div v-for="c in checks" :key="c.id" class="check-row">
-                        <div class="d-flex align-center ga-3">
+                    <section v-for="g in checkGroups" :key="g.id" class="mb-5">
+                        <h3 class="aisle chk-group">
+                            <span class="flex-grow-1">{{ g.name }} <span class="text-medium-emphasis">· {{ g.items.length }}</span></span>
+                            <v-btn v-if="g.items.length > 1 && g.items.every(c => !c.review.includes('amount'))" size="x-small" variant="text" :loading="g.busy" @click="noDateAll(g)">No dates for these</v-btn>
+                        </h3>
+                        <div v-for="c in g.items" :key="c.id" class="chk">
                             <v-avatar v-if="c.food.image && !badImg[c.food.image]" rounded size="40" class="flex-none bg-white"><v-img :src="c.food.image" cover @error="badImg[c.food.image] = true" /></v-avatar>
                             <v-avatar v-else rounded size="40" color="surface-variant" class="flex-none"><v-icon icon="fa-solid fa-basket-shopping" size="small" /></v-avatar>
-                            <div class="flex-grow-1 min-w-0">
-                                <div class="font-weight-medium">{{ c.food.name }}</div>
-                                <div class="text-caption text-medium-emphasis">{{ c.note || 'Added' }} {{ c.note ? '' : c.added }}
-                                    <span v-for="w in c.review" :key="w" class="badge ms-1">{{ w == 'date' ? 'best-before' : 'amount' }}</span></div>
+                            <div class="chk-main">
+                                <div class="font-weight-medium chk-name">{{ c.food.name }}</div>
+                                <div class="text-caption text-medium-emphasis">{{ qtyText(c) }} · {{ fromWhere(c) }}<template v-if="c.expires"> · best before {{ fmtDay(c.expires) }}</template></div>
+                                <div v-if="c.review.includes('amount')" class="chk-amount">
+                                    <v-text-field v-model.number="c.amount" type="number" min="0" step="any" label="How much?" density="compact" hide-details class="needs" />
+                                    <v-select v-model="c.unit_id" :items="checkUnits" item-title="name" item-value="id" label="Unit" density="compact" hide-details />
+                                </div>
+                            </div>
+                            <div class="chk-actions">
+                                <div class="chk-dates">
+                                    <v-select v-model="c.location_id" :items="checkLocations" item-title="name" item-value="id" density="compact" hide-details variant="outlined" class="chk-place" aria-label="Kept in" />
+                                    <v-btn v-if="c.days" size="small" color="primary" variant="tonal" :loading="c.saving" :title="`Best before ${fmtDay(fromToday(c.days))}`" @click="saveCheck(c, fromToday(c.days))">≈ {{ keeps(c.days) }}</v-btn>
+                                    <v-btn v-for="q in quickDates" :key="q.label" size="small" variant="outlined" :disabled="c.saving" :title="`Best before ${fmtDay(fromToday(q.days))}`" @click="saveCheck(c, fromToday(q.days))">{{ q.label }}</v-btn>
+                                    <label class="chk-cal v-btn v-btn--size-small v-btn--variant-outlined" :title="'Pick a date'">
+                                        <v-icon icon="fa-regular fa-calendar" size="small" />
+                                        <input type="date" :min="today" @change="(e: any) => e.target.value && saveCheck(c, e.target.value)" aria-label="Pick the best-before date" />
+                                    </label>
+                                    <v-btn size="small" variant="text" :disabled="c.saving" @click="saveCheck(c, null)">No date</v-btn>
+                                </div>
                             </div>
                         </div>
-                        <div class="rcpt-fields mt-2">
-                            <v-text-field v-model.number="c.amount" type="number" min="0" step="any" label="Amount" density="compact" hide-details
-                                          :class="{'needs': c.review.includes('amount')}" />
-                            <v-select v-model="c.unit_id" :items="checkUnits" item-title="name" item-value="id" label="Unit" density="compact" hide-details />
-                            <v-select v-model="c.location_id" :items="checkLocations" item-title="name" item-value="id" label="Kept in" density="compact" hide-details />
-                            <v-text-field v-model="c.expires" type="date" label="Best before" density="compact" hide-details clearable :class="{'needs': c.review.includes('date')}" />
+                    </section>
+                    <details v-if="checkedNow.length" class="mt-2 done-list" open>
+                        <summary class="text-body-2">Done ({{ checkedNow.length }})</summary>
+                        <div v-for="d in checkedNow" :key="d.id" class="done-row">
+                            <v-icon icon="fa-solid fa-check" size="x-small" color="success" />
+                            <span class="flex-grow-1 min-w-0 text-truncate">{{ d.food.name }}</span>
+                            <span class="text-caption text-medium-emphasis text-no-wrap">{{ d.expires ? 'best before ' + fmtDay(d.expires) : 'no date' }}</span>
+                            <v-btn size="x-small" variant="text" @click="undoCheck(d)">Undo</v-btn>
                         </div>
-                        <div class="d-flex ga-1 flex-wrap align-center mt-2">
-                            <span class="text-caption text-medium-emphasis me-1">Best before in</span>
-                            <v-chip v-for="q in quickDates" :key="q.label" size="small" variant="outlined" @click="c.expires = fromToday(q.days)">{{ q.label }}</v-chip>
-                            <v-chip v-if="c.days" size="small" color="primary" variant="tonal" @click="c.expires = fromToday(c.days)">Usually {{ keeps(c.days) }}</v-chip>
-                            <v-spacer />
-                            <v-btn size="small" variant="text" :loading="c.saving" @click="saveCheck(c, true)">No date</v-btn>
-                            <v-btn size="small" color="primary" variant="flat" :loading="c.saving" @click="saveCheck(c)">Done</v-btn>
-                        </div>
-                    </div>
+                    </details>
                 </template>
 
                 <template v-else>
@@ -226,7 +239,8 @@ type ReceiptRow = { line: string, item_no: string, name: string, price: number, 
     food: GroceryFood | null, alternatives: { id: number, name: string }[], new_name: string, amount: number, unit_id: number | null,
     location_id: number | null, days: number | null, skip: boolean, check_amount: boolean, on: boolean, pick: any }
 type CheckRow = { id: number, food: { id: number, name: string, image: string }, amount: number, unit_id: number | null, location_id: number,
-    expires: string | null, review: string[], note: string, days: number | null, added: string, saving?: boolean }
+    expires: string | null, review: string[], note: string, days: number | null, added: string, saving?: boolean,
+    orig?: { amount: number, unit_id: number | null } }
 
 const data = ref<{ foods: GroceryFood[], locations: { id: number, name: string }[], units: Unit[], today: string } | null>(null)
 const route = useRoute()
@@ -240,8 +254,34 @@ const checks = ref<CheckRow[]>([])
 const badImg = reactive<Record<string, boolean>>({})
 const checkUnits = ref<Unit[]>([])
 const checkLocations = ref<Place[]>([])
-const quickDates = [{label: '3 days', days: 3}, {label: '1 week', days: 7}, {label: '2 weeks', days: 14}, {label: '1 month', days: 30},
-    {label: '3 months', days: 91}, {label: '6 months', days: 182}, {label: '1 year', days: 365}]
+const quickDates = [{label: '1 week', days: 7}, {label: '1 month', days: 30}, {label: '6 months', days: 182}]
+const checkedNow = ref<(CheckRow & { before: { amount: number, unit_id: number | null, location_id: number, review: string[] } })[]>([])
+const today = new Date().toISOString().slice(0, 10)
+const PLACE_ORDER = ['fridge', 'freezer', 'pantry']
+const checkGroups = computed(() => {
+    const groups: { id: number, name: string, items: CheckRow[], busy?: boolean }[] = []
+    for (const c of checks.value) {
+        const name = checkLocations.value.find(l => l.id == c.location_id)?.name ?? 'Other'
+        let g = groups.find(x => x.id == c.location_id)
+        if (!g) groups.push(g = reactive({id: c.location_id, name, items: []}))
+        g.items.push(c)
+    }
+    const rank = (n: string) => { const i = PLACE_ORDER.indexOf(n.toLowerCase()); return i < 0 ? 9 : i }
+    return groups.sort((a, b) => rank(a.name) - rank(b.name))
+})
+function fmtDay(iso: string) {
+    return new Date(iso + 'T12:00:00').toLocaleDateString(undefined, {month: 'short', day: 'numeric', year: iso.slice(0, 4) == today.slice(0, 4) ? undefined : 'numeric'})
+}
+// "Costco 2026-11-27" -> "Costco · Nov 27"
+function fromWhere(c: CheckRow) {
+    const m = (c.note || '').match(/^(.*?)\s*(\d{4}-\d{2}-\d{2})$/)
+    return m ? [m[1], fmtDay(m[2])].filter(Boolean).join(' · ') : (c.note || `Added ${fmtDay(c.added)}`)
+}
+function qtyText(c: CheckRow) {
+    const u = checkUnits.value.find(x => x.id == c.unit_id)
+    const a = Number.isInteger(c.amount) ? c.amount : +c.amount.toFixed(2)
+    return u ? `${a} ${a == 1 ? u.name : (u.plural_name || u.name)}` : `${a}`
+}
 const search = ref('')
 const cart = ref<CartItem[]>([])
 const receipt = ref('')
@@ -275,7 +315,7 @@ async function load() {
 async function loadChecks() {
     try {
         const r = await api('groceries/review/')
-        checks.value = r.items
+        checks.value = r.items.map((c: CheckRow) => ({...c, orig: {amount: c.amount, unit_id: c.unit_id}}))
         loadToCheck()
         checkUnits.value = r.units
         checkLocations.value = r.locations
@@ -356,19 +396,47 @@ async function saveReceipt() {
     }
 }
 
-async function saveCheck(c: CheckRow, noDate = false) {
+async function saveCheck(c: CheckRow, expires: string | null) {
     c.saving = true
     error.value = ''
+    const before = {amount: c.amount, unit_id: c.unit_id, location_id: c.location_id, review: c.review}
     try {
-        await api('groceries/review/', {entry_id: c.id, amount: c.amount, unit_id: c.unit_id, location_id: c.location_id,
-            expires: noDate ? null : (c.expires || null)})
-        checks.value = checks.value.filter(x => x.id != c.id)
+        await api('groceries/review/', {entry_id: c.id, amount: c.amount, unit_id: c.unit_id, location_id: c.location_id, expires})
+        if (c.review.includes('amount') && !amountEdited(c)) {
+            // the date is saved, but the weight/count is still to check: it stays on the list for that
+            c.review = ['amount']
+            c.expires = expires
+        } else {
+            checks.value = checks.value.filter(x => x.id != c.id)
+            checkedNow.value.unshift({...c, expires, before})
+        }
         loadToCheck()
         pantryVersion.value++
     } catch (e: any) {
         error.value = `${c.food.name}: ${e.message}`
     } finally {
         c.saving = false
+    }
+}
+
+function amountEdited(c: CheckRow) {
+    return c.orig != undefined && (c.amount != c.orig.amount || c.unit_id != c.orig.unit_id)
+}
+
+async function noDateAll(g: { items: CheckRow[], busy?: boolean }) {
+    g.busy = true
+    for (const c of [...g.items]) await saveCheck(c, null)
+    g.busy = false
+}
+
+async function undoCheck(d: CheckRow & { before: { amount: number, unit_id: number | null, location_id: number, review: string[] } }) {
+    try {
+        await api('groceries/review/', {entry_id: d.id, reopen: d.before.review, expires: null, location_id: d.before.location_id})
+        checkedNow.value = checkedNow.value.filter(x => x.id != d.id)
+        await loadChecks()
+        pantryVersion.value++
+    } catch (e: any) {
+        error.value = `${d.food.name}: ${e.message}`
     }
 }
 
@@ -522,12 +590,32 @@ onMounted(load)
     .cart { position: static; }
     .groceries-page { padding-bottom: 96px; }
 }
-.rcpt-row, .check-row { display: flex; gap: 10px; padding: 12px 0; border-top: 1px solid rgba(var(--v-theme-on-surface), .08); align-items: flex-start; }
-.check-row { display: block; }
+.rcpt-row { display: flex; gap: 10px; padding: 12px 0; border-top: 1px solid rgba(var(--v-theme-on-surface), .08); align-items: flex-start; }
 .rcpt-row.off { opacity: .55; }
 .rcpt-row .line { overflow-wrap: anywhere; font-family: ui-monospace, Menlo, monospace; }
 .rcpt-fields { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; align-items: center; }
 @media (max-width: 700px) { .rcpt-fields { grid-template-columns: 1fr 1fr; } }
+.chk-group { display: flex; align-items: center; }
+/* four tabs don't fit a phone in one row: let them wrap instead of running off the edge */
+.v-btn-group.home-segmented.groceries-tabs { height: auto !important; flex-wrap: wrap; max-width: 100%; overflow: visible; }
+.chk { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid rgba(var(--v-theme-on-surface), .07); }
+.chk-main { flex: 1 1 240px; min-width: 200px; }
+.chk-name { line-height: 1.25; }
+.chk-amount { display: grid; grid-template-columns: 120px 130px; gap: 8px; margin-top: 6px; }
+.chk-actions { display: flex; align-items: center; justify-content: flex-end; flex: 0 1 auto; }
+.chk-place { width: 118px; flex: none; margin-right: 4px; }
+.chk-dates { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+.chk-cal { position: relative; display: inline-flex; align-items: center; justify-content: center; min-width: 36px; cursor: pointer; overflow: hidden; }
+.chk-cal input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.chk-cal input::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: 100%; height: 100%; cursor: pointer; }
+.done-list summary { cursor: pointer; color: rgba(var(--v-theme-on-surface), .7); }
+.done-row { display: flex; align-items: center; gap: 8px; min-height: 36px; border-bottom: 1px solid rgba(var(--v-theme-on-surface), .06); }
+@media (max-width: 700px) {
+    .chk { flex-wrap: wrap; align-items: flex-start; }
+    .chk-main { flex-basis: calc(100% - 56px); }
+    .chk-actions { width: 100%; justify-content: flex-start; padding-left: 52px; }
+    .chk-dates { justify-content: flex-start; }
+}
 .needs :deep(.v-field) { background: rgba(var(--v-theme-warning), .08); }
 .cart-item { padding: 12px 0; border-top: 1px solid rgba(var(--v-theme-on-surface), .08); }
 .cart-item:first-of-type { border-top: 0; }

@@ -11,7 +11,7 @@ home fork: "Add groceries" — put a whole shop into the pantry at once.
   GET  /api/home/groceries/review/   pantry batches added from a receipt that still need a best-before date
                                      or an amount/weight ("To check"); ?count=1 -> {count} for the reminders
   POST /api/home/groceries/review/   {entry_id, amount, unit_id, location_id, expires} saves the details and
-                                     takes the batch off the list
+                                     takes the batch off the list; {reopen: ['date', ...]} puts it back (Undo)
   POST /api/home/groceries/          {items: [{food_id | food_name, amount, unit_id, location_id, expires}],
                                      request_id} adds every item through the pantry's own "add" booking
                                      (cookbook/views/home_pantry.py), so each one is logged and can be undone.
@@ -382,6 +382,7 @@ def review(request):
             entry = InventoryEntry.objects.select_for_update(of=('self',)).filter(space=space, pk=d.get('entry_id')).select_related('food', 'unit').first()
             if entry is None:
                 raise ValueError('That item is no longer in the pantry.')
+            amount_changed = False
             if 'expires' in d:
                 body, status = home_pantry._adjust(request, {'action': 'edit', 'entry_id': entry.id, 'expires': d.get('expires') or None})
                 if status >= 400:
@@ -395,7 +396,8 @@ def review(request):
                     raise ValueError('The amount has to be more than 0.')
                 unit = Unit.objects.filter(space=space, pk=d.get('unit_id')).first() if d.get('unit_id') else entry.unit
                 entry.refresh_from_db()
-                if amount != entry.amount or (unit and unit.id != entry.unit_id):
+                amount_changed = amount != entry.amount or bool(unit and unit.id != entry.unit_id)
+                if amount_changed:
                     old = entry.amount
                     entry.amount, entry.unit = amount, unit
                     entry.save(update_fields=['amount', 'unit', 'updated_at'])
@@ -404,7 +406,13 @@ def review(request):
                 body, status = home_pantry._adjust(request, {'action': 'move', 'entry_id': entry.id, 'to_location_id': d['location_id']})
                 if status >= 400:
                     raise ValueError(body.get('error') or 'Couldn’t move it.')
-            InventoryEntry.objects.filter(pk=entry.id).update(review='')
+            # Undo on the To check list puts it back with what it still needed; a weight still to check stays on
+            # the list until an amount is actually entered (tapping a date alone doesn't count)
+            reopen = [x for x in (d.get('reopen') or []) if x in ('date', 'amount')]
+            if 'amount' in entry.review.split(',') and not d.get('reopen') and not amount_changed:
+                reopen.append('amount')
+            reopen = ','.join(reopen)
+            InventoryEntry.objects.filter(pk=entry.id).update(review=reopen)
     except ValueError as e:
         return Response({'error': str(e)}, status=400)
     return Response({'ok': True})

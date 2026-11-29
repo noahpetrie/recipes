@@ -69,6 +69,9 @@ WORD_STORAGE = [
     ({'lemon', 'lime', 'apple', 'orange'}, ('Fridge', 21)), ({'banana', 'tomato'}, ('Pantry', 5)),
     ({'herb', 'cilantro', 'parsley', 'basil', 'mint', 'scallion'}, ('Fridge', 5)), ({'yeast'}, ('Fridge', 120)),
     ({'cream', 'buttermilk'}, ('Fridge', 10)),
+    ({'tortilla', 'naan', 'pita', 'wrap', 'flatbread'}, ('Pantry', 21)),
+    ({'gnocchi', 'spaghetti', 'macaroni', 'penne', 'pasta', 'noodle', 'tuna', 'cola', 'coke', 'soda'}, ('Pantry', None)),
+    ({'gyoza', 'dumpling', 'potsticker'}, ('Freezer', 180)),
 ]
 
 
