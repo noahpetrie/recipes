@@ -15,6 +15,7 @@
             Added {{ done }} {{ done == 1 ? 'item' : 'items' }} to the pantry.
             <template #append>
                 <div class="d-flex ga-2 flex-wrap">
+                    <v-btn v-if="checks.length" variant="text" size="small" @click="mode = 'check'">To check ({{ checks.length }})</v-btn>
                     <v-btn variant="text" size="small" :to="{name: 'PantryPage'}">See pantry</v-btn>
                     <v-btn variant="text" size="small" :to="{name: 'CookNowPage'}">Ready to Cook</v-btn>
                 </div>
@@ -22,10 +23,12 @@
         </v-alert>
 
         <v-row>
-            <v-col cols="12" md="7">
-                <v-btn-toggle v-model="mode" mandatory class="home-segmented mb-4">
+            <v-col cols="12" :md="mode == 'receipt' || mode == 'check' ? 12 : 7" :lg="mode == 'receipt' || mode == 'check' ? 9 : 7">
+                <v-btn-toggle v-model="mode" mandatory class="home-segmented mb-4 flex-wrap">
                     <v-btn value="pick" prepend-icon="fa-solid fa-list-check">Pick items</v-btn>
-                    <v-btn value="paste" prepend-icon="fa-solid fa-receipt">Paste a receipt</v-btn>
+                    <v-btn value="receipt" prepend-icon="fa-solid fa-file-invoice">Upload a receipt</v-btn>
+                    <v-btn value="paste" prepend-icon="fa-solid fa-receipt">Paste</v-btn>
+                    <v-btn value="check" prepend-icon="fa-solid fa-clipboard-check">To check<span v-if="checks.length" class="badge ms-2">{{ checks.length }}</span></v-btn>
                 </v-btn-toggle>
 
                 <template v-if="mode == 'pick'">
@@ -62,6 +65,84 @@
                     </div>
                 </template>
 
+                <template v-else-if="mode == 'receipt'">
+                    <p class="text-body-2 text-medium-emphasis mb-3">Upload the receipt PDF (Costco: Orders &amp; Purchases → Warehouse → View receipt → download).
+                        Each item is looked up by its item number; ones you’ve bought before are recognised straight away.</p>
+                    <div class="d-flex ga-2 align-center flex-wrap">
+                        <v-file-input v-model="receiptFile" accept=".pdf,application/pdf,text/plain" label="Receipt PDF" density="compact" hide-details
+                                      prepend-icon="" prepend-inner-icon="fa-solid fa-paperclip" class="flex-grow-1" style="min-width: 220px" />
+                        <v-btn color="primary" variant="flat" prepend-icon="fa-solid fa-wand-magic-sparkles" :loading="reading" :disabled="!receiptFile" @click="readReceipt">Read receipt</v-btn>
+                    </div>
+                    <div v-if="rcpt" class="mt-4">
+                        <p class="text-body-2 mb-2">
+                            <b>{{ rcpt.store }}</b> · {{ rcpt.date }} · {{ rcpt.items.length }} lines.
+                            <span class="text-medium-emphasis">{{ rcpt.items.filter(r => r.product).length }} found on costco.ca, {{ rcpt.items.filter(r => r.remembered).length }} remembered.
+                            Best-before dates (and anything ticked “check”) go on the To check list for when you put things away.</span>
+                        </p>
+                        <div v-for="(r, i) in rcpt.items" :key="i" class="rcpt-row" :class="{off: !r.on}">
+                            <v-checkbox-btn v-model="r.on" density="compact" class="flex-none mt-1" :aria-label="r.name" />
+                            <v-avatar v-if="r.product?.image && !badImg[r.product.image]" rounded size="44" class="flex-none mt-1 bg-white"><v-img :src="r.product.image" cover @error="badImg[r.product.image] = true" /></v-avatar>
+                            <v-avatar v-else rounded size="44" color="surface-variant" class="flex-none mt-1"><v-icon icon="fa-solid fa-basket-shopping" size="small" /></v-avatar>
+                            <div class="flex-grow-1 min-w-0">
+                                <div class="text-caption text-medium-emphasis line">
+                                    {{ r.item_no }} {{ r.name }} · ${{ (r.price - r.discount).toFixed(2) }}<span v-if="r.discount"> (−${{ r.discount.toFixed(2) }})</span>
+                                    <span v-if="r.remembered" class="badge good ms-1">Bought before</span>
+                                    <span v-else-if="!r.product" class="badge ms-1">Not on costco.ca</span>
+                                </div>
+                                <div v-if="r.product" class="font-weight-medium">
+                                    <a v-if="r.product.url" :href="r.product.url" target="_blank" rel="noopener" class="text-decoration-none" style="color: inherit">{{ r.product.name }}</a>
+                                    <span v-else>{{ r.product.name }}</span>
+                                </div>
+                                <template v-if="r.on">
+                                    <v-combobox v-model="r.pick" :items="foodChoices(r)" item-title="name" item-value="id" return-object density="compact" hide-details
+                                                label="Pantry food (or type a new name)" class="mt-2" @update:model-value="pickChanged(r)" />
+                                    <div class="rcpt-fields mt-2">
+                                        <v-text-field v-model.number="r.amount" type="number" min="0" step="any" label="Amount" density="compact" hide-details />
+                                        <v-select v-model="r.unit_id" :items="rcpt.units" item-title="name" item-value="id" label="Unit" density="compact" hide-details />
+                                        <v-select v-model="r.location_id" :items="rcpt.locations" item-title="name" item-value="id" label="Goes in" density="compact" hide-details />
+                                        <v-checkbox v-model="r.check_amount" label="Check amount later" density="compact" hide-details />
+                                    </div>
+                                </template>
+                                <div v-else-if="r.skip" class="text-caption text-medium-emphasis">Skipped — not found and nothing like it in the kitchen (probably not food). Tick it to add anyway.</div>
+                            </div>
+                        </div>
+                        <v-btn class="mt-3" color="primary" variant="flat" :loading="saving" :disabled="!rcpt.items.some(r => r.on)" @click="saveReceipt">
+                            Add {{ rcpt.items.filter(r => r.on).length }} items to pantry
+                        </v-btn>
+                    </div>
+                </template>
+
+                <template v-else-if="mode == 'check'">
+                    <p class="text-body-2 text-medium-emphasis mb-3">Things from a receipt that still need a best-before date or an amount. Fill them in as you put things away.</p>
+                    <p v-if="checks.length == 0" class="text-medium-emphasis">Nothing to check. 🎉</p>
+                    <div v-for="c in checks" :key="c.id" class="check-row">
+                        <div class="d-flex align-center ga-3">
+                            <v-avatar v-if="c.food.image && !badImg[c.food.image]" rounded size="40" class="flex-none bg-white"><v-img :src="c.food.image" cover @error="badImg[c.food.image] = true" /></v-avatar>
+                            <v-avatar v-else rounded size="40" color="surface-variant" class="flex-none"><v-icon icon="fa-solid fa-basket-shopping" size="small" /></v-avatar>
+                            <div class="flex-grow-1 min-w-0">
+                                <div class="font-weight-medium">{{ c.food.name }}</div>
+                                <div class="text-caption text-medium-emphasis">{{ c.note || 'Added' }} {{ c.note ? '' : c.added }}
+                                    <span v-for="w in c.review" :key="w" class="badge ms-1">{{ w == 'date' ? 'best-before' : 'amount' }}</span></div>
+                            </div>
+                        </div>
+                        <div class="rcpt-fields mt-2">
+                            <v-text-field v-model.number="c.amount" type="number" min="0" step="any" label="Amount" density="compact" hide-details
+                                          :class="{'needs': c.review.includes('amount')}" />
+                            <v-select v-model="c.unit_id" :items="checkUnits" item-title="name" item-value="id" label="Unit" density="compact" hide-details />
+                            <v-select v-model="c.location_id" :items="checkLocations" item-title="name" item-value="id" label="Kept in" density="compact" hide-details />
+                            <v-text-field v-model="c.expires" type="date" label="Best before" density="compact" hide-details clearable :class="{'needs': c.review.includes('date')}" />
+                        </div>
+                        <div class="d-flex ga-1 flex-wrap align-center mt-2">
+                            <span class="text-caption text-medium-emphasis me-1">Best before in</span>
+                            <v-chip v-for="q in quickDates" :key="q.label" size="small" variant="outlined" @click="c.expires = fromToday(q.days)">{{ q.label }}</v-chip>
+                            <v-chip v-if="c.days" size="small" color="primary" variant="tonal" @click="c.expires = fromToday(c.days)">Usually {{ keeps(c.days) }}</v-chip>
+                            <v-spacer />
+                            <v-btn size="small" variant="text" :loading="c.saving" @click="saveCheck(c, true)">No date</v-btn>
+                            <v-btn size="small" color="primary" variant="flat" :loading="c.saving" @click="saveCheck(c)">Done</v-btn>
+                        </div>
+                    </div>
+                </template>
+
                 <template v-else>
                     <v-textarea v-model="receipt" label="Receipt or online order" rows="8" auto-grow
                                 placeholder="Paste the lines from a receipt or an order email, one item per line" hide-details class="mb-3" />
@@ -81,7 +162,7 @@
                 </template>
             </v-col>
 
-            <v-col cols="12" md="5">
+            <v-col v-if="mode != 'receipt' && mode != 'check'" cols="12" md="5">
                 <v-card border flat class="cart" ref="cartEl">
                     <v-card-title class="d-flex align-center justify-space-between pt-4">
                         <span>Your shop</span>
@@ -115,7 +196,7 @@
         </v-row>
 
         <!-- home: phones get the shop total and the add button pinned above the bottom bar -->
-        <div v-if="foldAisles && cart.length" class="cart-bar">
+        <div v-if="foldAisles && cart.length && mode != 'receipt' && mode != 'check'" class="cart-bar">
             <button class="cart-bar__count" type="button" @click="scrollToCart">
                 <b>{{ cart.length }}</b> {{ cart.length == 1 ? 'item' : 'items' }}<span class="text-medium-emphasis ms-1">· Review</span>
             </button>
@@ -137,8 +218,26 @@ type GroceryFood = { id: number, name: string, aisle: string | null, recipes: nu
 type CartItem = { key: string, food_id: number | null, name: string, amount: number, unit_id: number | null, location_id: number | null, expires: string | null, days: number | null }
 type Match = { line: string, amount: number, name: string, food?: GroceryFood, on: boolean }
 
+type Place = { id: number, name: string }
+type ReceiptRow = { line: string, item_no: string, name: string, price: number, discount: number, taxable: boolean,
+    product: { name: string, image: string, url: string, source: string, count: number, size: string } | null, remembered: boolean,
+    food: GroceryFood | null, alternatives: { id: number, name: string }[], new_name: string, amount: number, unit_id: number | null,
+    location_id: number | null, days: number | null, skip: boolean, check_amount: boolean, on: boolean, pick: any }
+type CheckRow = { id: number, food: { id: number, name: string, image: string }, amount: number, unit_id: number | null, location_id: number,
+    expires: string | null, review: string[], note: string, days: number | null, added: string, saving?: boolean }
+
 const data = ref<{ foods: GroceryFood[], locations: { id: number, name: string }[], units: Unit[], today: string } | null>(null)
-const mode = ref<'pick' | 'paste'>('pick')
+const mode = ref<'pick' | 'paste' | 'receipt' | 'check'>(new URLSearchParams(location.search).get('tab') == 'check' ? 'check' : 'pick')
+const receiptFile = ref<File | File[] | null>(null)
+const reading = ref(false)
+const rcpt = ref<{ store: string, date: string, note: string, items: ReceiptRow[], locations: Place[], units: Unit[] } | null>(null)
+const checks = ref<CheckRow[]>([])
+// some store images refuse to load on other sites; show the basket icon instead of a blank square
+const badImg = reactive<Record<string, boolean>>({})
+const checkUnits = ref<Unit[]>([])
+const checkLocations = ref<Place[]>([])
+const quickDates = [{label: '3 days', days: 3}, {label: '1 week', days: 7}, {label: '2 weeks', days: 14}, {label: '1 month', days: 30},
+    {label: '3 months', days: 91}, {label: '6 months', days: 182}, {label: '1 year', days: 365}]
 const search = ref('')
 const cart = ref<CartItem[]>([])
 const receipt = ref('')
@@ -165,6 +264,105 @@ async function load() {
         data.value = await api('groceries/')
     } catch (e: any) {
         error.value = `Couldn’t load your foods. ${e.message}`
+    }
+    loadChecks()
+}
+
+async function loadChecks() {
+    try {
+        const r = await api('groceries/review/')
+        checks.value = r.items
+        checkUnits.value = r.units
+        checkLocations.value = r.locations
+    } catch (e: any) {
+        // the To check list is a convenience; the page works without it
+    }
+}
+
+function fromToday(days: number) {
+    const d = new Date()
+    d.setDate(d.getDate() + days)
+    return d.toISOString().slice(0, 10)
+}
+
+async function readReceipt() {
+    const file = Array.isArray(receiptFile.value) ? receiptFile.value[0] : receiptFile.value
+    if (!file) return
+    reading.value = true
+    error.value = ''
+    try {
+        const {getDjangoUrl} = useDjangoUrls()
+        const form = new FormData()
+        form.append('file', file)
+        const res = await fetch(getDjangoUrl('api/home/groceries/receipt/'), {method: 'POST', credentials: 'same-origin',
+            headers: {'X-CSRFToken': getCookie('csrftoken') ?? ''}, body: form})
+        const json = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(json.error || `Something went wrong (${res.status}).`)
+        json.items.forEach((r: ReceiptRow) => {
+            r.on = !r.skip
+            r.pick = r.food ? {id: r.food.id, name: r.food.name} : r.new_name
+        })
+        rcpt.value = json
+    } catch (e: any) {
+        error.value = e.message
+    } finally {
+        reading.value = false
+    }
+}
+
+function foodChoices(r: ReceiptRow) {
+    const seen = new Set<number>()
+    const out: { id: number, name: string }[] = []
+    for (const f of [...(r.food ? [r.food] : []), ...r.alternatives, ...(data.value?.foods ?? [])]) {
+        if (!seen.has(f.id)) { seen.add(f.id); out.push({id: f.id, name: f.name}) }
+    }
+    return out
+}
+
+function pickChanged(r: ReceiptRow) {
+    // picking another existing food takes its usual place; a typed name is a new food
+    const f = typeof r.pick == 'object' && r.pick ? data.value?.foods.find(x => x.id == r.pick.id) : null
+    if (f?.location_id) r.location_id = f.location_id
+}
+
+async function saveReceipt() {
+    if (!rcpt.value) return
+    saving.value = true
+    error.value = ''
+    try {
+        const items = rcpt.value.items.filter(r => r.on).map(r => {
+            const existing = typeof r.pick == 'object' && r.pick ? r.pick.id : null
+            const name = typeof r.pick == 'string' ? r.pick.trim() : (existing ? null : r.new_name)
+            return {food_id: existing, food_name: name, amount: r.amount || 1, unit_id: r.unit_id, location_id: r.location_id, expires: null,
+                costco_item: r.item_no, product: r.product ?? {}, note: rcpt.value!.note, review: ['date', ...(r.check_amount ? ['amount'] : [])]}
+        })
+        const res = await api('groceries/', {request_id: crypto.randomUUID?.() ?? String(Date.now()), items})
+        done.value = res.added
+        rcpt.value = null
+        receiptFile.value = null
+        pantryVersion.value++
+        await load()
+        mode.value = 'check'
+        window.scrollTo({top: 0, behavior: 'smooth'})
+    } catch (e: any) {
+        error.value = e.message
+    } finally {
+        saving.value = false
+    }
+}
+
+async function saveCheck(c: CheckRow, noDate = false) {
+    c.saving = true
+    error.value = ''
+    try {
+        await api('groceries/review/', {entry_id: c.id, amount: c.amount, unit_id: c.unit_id, location_id: c.location_id,
+            expires: noDate ? null : (c.expires || null)})
+        checks.value = checks.value.filter(x => x.id != c.id)
+        pantryVersion.value++
+    } catch (e: any) {
+        error.value = `${c.food.name}: ${e.message}`
+    } finally {
+        c.saving = false
     }
 }
 
@@ -318,6 +516,13 @@ onMounted(load)
     .cart { position: static; }
     .groceries-page { padding-bottom: 96px; }
 }
+.rcpt-row, .check-row { display: flex; gap: 10px; padding: 12px 0; border-top: 1px solid rgba(var(--v-theme-on-surface), .08); align-items: flex-start; }
+.check-row { display: block; }
+.rcpt-row.off { opacity: .55; }
+.rcpt-row .line { overflow-wrap: anywhere; font-family: ui-monospace, Menlo, monospace; }
+.rcpt-fields { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; align-items: center; }
+@media (max-width: 700px) { .rcpt-fields { grid-template-columns: 1fr 1fr; } }
+.needs :deep(.v-field) { background: rgba(var(--v-theme-warning), .08); }
 .cart-item { padding: 12px 0; border-top: 1px solid rgba(var(--v-theme-on-surface), .08); }
 .cart-item:first-of-type { border-top: 0; }
 .cart-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }

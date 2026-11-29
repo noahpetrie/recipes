@@ -24,6 +24,7 @@ icalendar==7.3.0
 pyyaml==6.0.3
 uritemplate==4.2.0
 beautifulsoup4==4.15.0
+pypdf==5.4.0  # home fork: receipt PDFs (cookbook/helper/home_receipt.py)
 microdata==0.8.0
 mock==5.2.0
 Jinja2==3.1.6

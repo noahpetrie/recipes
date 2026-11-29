@@ -65,6 +65,18 @@ public here, as the AGPL requires.
   labels open that one item (Item label mode forces label lookups). A scan arriving during an
   unsaved edit asks to discard or waits ("Finish this first"); a retail barcode scanned into a
   panel field is taken as a scan and the field restored. Scanner status pill in the Pantry header.
+- **Receipt import + To check** (2.7.8-home.2; `cookbook/helper/home_receipt.py`, `home_groceries.receipt/review`,
+  GroceriesPage.vue tabs *Upload a receipt* and *To check*). Upload a receipt PDF (pypdf; Costco's text PDF runs
+  item number, name and price together: `2066220CH CHICKEN 16.99 N`); Costco lines and instant savings
+  (`402586 / 55503 5.00-`) are parsed, each item number is looked up on its **public product page**
+  `costco.ca/p/-/x/<no>`, then `costcobusinesscentre.ca/p/-/x/<no>` (ld+json name/image; the page must contain the
+  number), cached 60 days (misses 1 day). No private search API. Foods are suggested from the product name
+  (receipt shorthand expanded: CHKN, GR, 4CHE, MLNS…; "in olive oil" tails ignored; one-word foods must be the
+  main noun). Confirmed item numbers are remembered in `Food.product_info.costco_items` (+ `costco[no]` name/url/image),
+  so repeat purchases skip the lookup. Not-found taxable lines with no food match are skipped (non-food).
+  Saved items are their own batches with note "Costco <date>" and `InventoryEntry.review` ('date', 'amount';
+  migration 0250); the To check tab sets amount/unit/place/best-before (quick chips + "Usually …" from
+  home_aisles) and clears the flag. Writes go through the pantry's own bookings (count/edit/move logged).
 - **Cookbooks from Homebox** (`manage.py sync_homebox_cookbooks`, run every 5 min by launchd in
   home-site): Homebox books tagged "Cookbook" (auto-tagged once from Open Library subjects)
   appear on the Books shelf with cover, author and description.

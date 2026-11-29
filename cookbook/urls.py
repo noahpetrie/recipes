@@ -123,6 +123,8 @@ urlpatterns = [
     # home fork: "Add groceries" (cookbook/views/home_groceries.py)
     path('api/home/groceries/', home_groceries.groceries, name='api_home_groceries'),
     path('api/home/groceries/match/', home_groceries.match, name='api_home_groceries_match'),
+    path('api/home/groceries/receipt/', home_groceries.receipt, name='api_home_groceries_receipt'),
+    path('api/home/groceries/review/', home_groceries.review, name='api_home_groceries_review'),
     # home fork: restock suggestions, store links, "I have it" (cookbook/views/home_restock.py)
     path('api/home/restock/', home_restock.restock, name='api_home_restock'),
     path('api/home/store-links/', home_restock.store_links, name='api_home_store_links'),

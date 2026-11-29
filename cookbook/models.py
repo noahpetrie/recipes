@@ -1407,6 +1407,7 @@ class InventoryEntry(models.Model, PermissionModelMixin):
 
     note = models.CharField(max_length=256, null=True, blank=True)
     counted_at = models.DateTimeField(null=True, blank=True)  # home fork: last physical count that confirmed this batch
+    review = models.CharField(max_length=32, blank=True, default='')  # home fork: what to check after a receipt import ('date,amount'), cleared once checked
 
     created_by = models.ForeignKey(User, on_delete=models.CASCADE)
     created_at = models.DateTimeField(auto_now_add=True)

@@ -4,9 +4,20 @@ home fork: "Add groceries" — put a whole shop into the pantry at once.
   GET  /api/home/groceries/          foods to pick from (what the recipes use, what was bought before),
                                      each with where it usually goes and how long it keeps
   POST /api/home/groceries/match/    {text} a pasted receipt or online order -> one suggestion per line
+  POST /api/home/groceries/receipt/  a receipt PDF (multipart "file") or {text}: one row per item with the
+                                     product behind it (Costco item numbers are looked up on the public
+                                     product pages, cookbook/helper/home_receipt.py), the suggested food,
+                                     amount, place and how long it keeps
+  GET  /api/home/groceries/review/   pantry batches added from a receipt that still need a best-before date
+                                     or an amount/weight ("To check")
+  POST /api/home/groceries/review/   {entry_id, amount, unit_id, location_id, expires} saves the details and
+                                     takes the batch off the list
   POST /api/home/groceries/          {items: [{food_id | food_name, amount, unit_id, location_id, expires}],
                                      request_id} adds every item through the pantry's own "add" booking
-                                     (cookbook/views/home_pantry.py), so each one is logged and can be undone
+                                     (cookbook/views/home_pantry.py), so each one is logged and can be undone.
+                                     Receipt items may also carry costco_item (remembered on the food, so the
+                                     next receipt knows it), product {name, image, url}, note and
+                                     review ['date', 'amount'] (what to check later on the To check list)
 
 Where things go and how long they keep come from cookbook/helper/home_aisles.py.
 """
@@ -19,12 +30,13 @@ from django.db import transaction
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 
-from cookbook.helper import home_aisles, home_nutrition
+from cookbook.helper import home_aisles, home_nutrition, home_receipt
 from cookbook.helper.home_nutrition import words
 from cookbook.helper.permission_helper import get_household_user_ids
-from cookbook.models import Food, Ingredient, InventoryEntry, InventoryLocation, Unit
+from cookbook.models import Food, Ingredient, InventoryEntry, InventoryLocation, InventoryLog, Unit
 from cookbook.views import home_pantry
 from cookbook.views.home_pantry import PERMS, unit_json
+from decimal import Decimal, InvalidOperation
 
 IDEMPOTENCY_SECONDS = 15 * 60
 # receipt words that never name a food
@@ -165,11 +177,19 @@ def add(request):
                         food = Food.objects.create(space=request.space, name=name[0].upper() + name[1:])
                         home_nutrition.fill_new_food(food)
                     food_id = food.id
+                review = ','.join(x for x in (it.get('review') or []) if x in ('date', 'amount'))
+                from_receipt = bool(it.get('costco_item') or it.get('note') or review)
                 body, status = home_pantry._adjust(request, {
                     'action': 'add', 'food_id': food_id, 'unit_id': it.get('unit_id'), 'amount': it.get('amount') or 1,
-                    'location_id': it.get('location_id'), 'expires': it.get('expires')})
+                    'location_id': it.get('location_id'), 'expires': it.get('expires'),
+                    # a receipt item is its own batch, so its best-before and amount can be checked on their own
+                    'new_batch': from_receipt, 'note': str(it.get('note') or '')[:256] or None})
                 if status >= 400:
                     raise ValueError(body.get('error') or f'Item {n} could not be added.')
+                if review and body.get('entry'):
+                    InventoryEntry.objects.filter(space=request.space, pk=body['entry']['id']).update(review=review)
+                if it.get('costco_item'):
+                    remember_costco(request.space, food_id, it['costco_item'], it.get('product') or {})
                 added.append(body.get('message') or '')
     except ValueError as e:
         body, status = {'error': str(e)}, 400
@@ -178,3 +198,211 @@ def add(request):
     if rid:
         cache.set(key, {'body': body, 'status': status}, IDEMPOTENCY_SECONDS)
     return Response(body, status=status)
+
+
+
+# ---- receipts -----------------------------------------------------------------------------------
+
+# Costco receipt shorthand -> words (only used to name and match items; the product page wins when found)
+ABBREV = {'chkn': 'chicken', 'ckn': 'chicken', 'gr': 'ground', 'grnd': 'ground', 'b/s': 'boneless skinless', 'bnls': 'boneless',
+          'sklss': 'skinless', 'rav': 'ravioli', 'tort': 'tortillas', 'kd': 'kraft dinner', 'kd24': 'kraft dinner',
+          'mlns': 'maple leaf natural selections', '4che': 'four cheese', 'org': 'organic', 'veg': 'vegetables',
+          'bf': 'beef', 'pk': 'pork', 'sm': 'smoked', 'shrmp': 'shrimp', 'brst': 'breast', 'breasts': 'breasts'}
+MATCH_NOISE = NOISE | home_receipt.PACK_WORDS
+
+
+def expand(receipt_name):
+    """'CLASSICO4CHE' -> 'Classico Four Cheese', 'LEAN GR BEEF' -> 'Lean Ground Beef'"""
+    n = re.sub(r'(?<=[A-Za-z])(?=\d)', ' ', receipt_name or '')
+    out = [ABBREV.get(w.lower(), w.lower()) for w in n.split()]
+    return ' '.join(out).title().replace(' And ', ' and ')
+
+
+def _similar(a, b):
+    return a == b or (min(len(a), len(b)) >= 4 and (a.startswith(b) or b.startswith(a)))
+
+
+def suggest_foods(receipt_name, product_name, foods, used, limit=4):
+    """
+    the foods a receipt item most likely is, best first. A food must be mostly covered by the item's
+    words (its product name if found, else the expanded receipt name; "in olive oil" tails ignored),
+    and a one-word food must be the item's main noun ("Onion" isn't French Onion Ravioli).
+    """
+    rname = re.split(r'\s+(?:in|with)\s+', expand(receipt_name), maxsplit=1, flags=re.I)[0]
+    rw = set(words(rname)) - MATCH_NOISE
+    pw = home_receipt.product_words(product_name) if product_name else set()
+    ws = rw | pw
+    base = pw or rw
+    heads = {x for x in [_last(home_receipt.clean_name(product_name)) if product_name else '', _last(rname)] if x}
+    scored = []
+    for f, fw in foods:
+        fw = fw - home_receipt.PACK_WORDS
+        if not fw or not ws:
+            continue
+        hit = sum(1 for w in fw if any(_similar(w, x) for x in ws))
+        if not hit:
+            continue
+        fcov = hit / len(fw)
+        if not (fcov >= .75 or (hit >= 2 and fcov >= .5)):
+            continue
+        if len(fw) == 1 and not any(_similar(next(iter(fw)), h) for h in heads):
+            continue
+        score = .6 * fcov + .4 * min(1, hit / max(1, len(base))) + (.03 if f.id in used else 0)
+        if score >= .55:
+            scored.append((score, f))
+    scored.sort(key=lambda x: -x[0])
+    return [f for _, f in scored[:limit]]
+
+
+def _last(name):
+    ws = [w for w in words(re.split(r'\s+(?:in|with)\s+', name or '', maxsplit=1, flags=re.I)[0]) if w not in MATCH_NOISE]
+    return ws[-1] if ws else ''
+
+
+def remembered_costco(space):
+    """Costco item number -> food, from items confirmed on earlier receipts"""
+    out = {}
+    for f in Food.objects.filter(space=space, product_info__has_key='costco_items').select_related('supermarket_category', 'preferred_unit'):
+        for no in (f.product_info or {}).get('costco_items') or []:
+            out[str(no)] = f
+    return out
+
+
+def remember_costco(space, food_id, item_no, product):
+    food = Food.objects.filter(space=space, pk=food_id).first()
+    if food is None:
+        return
+    info = dict(food.product_info or {})
+    items = [str(x) for x in info.get('costco_items') or []]
+    no = re.sub(r'\D', '', str(item_no))[:10]
+    if no and no not in items:
+        items.append(no)
+    info['costco_items'] = items
+    if product.get('name'):
+        info.setdefault('costco', {})[no] = {k: str(product.get(k) or '')[:500] for k in ('name', 'url', 'image')}
+    if product.get('image') and not info.get('image'):
+        info['image'] = str(product['image'])[:500]  # a product photo for the pantry, when the food had none
+    food.product_info = info
+    food.save(update_fields=['product_info'])
+
+
+@api_view(['POST'])
+@permission_classes(PERMS)
+def receipt(request):
+    space = request.space
+    upload = request.FILES.get('file')
+    try:
+        if upload:
+            if upload.size > 5 * 1024 * 1024:
+                return Response({'error': 'That file is too big for a receipt (5 MB at most).'}, status=400)
+            text = home_receipt.read_pdf(upload) if upload.name.lower().endswith('.pdf') or upload.content_type == 'application/pdf' \
+                else upload.read().decode('utf-8', 'ignore')
+        else:
+            text = str(request.data.get('text') or '')[:20000]
+    except Exception:
+        return Response({'error': 'Couldn’t read that file. Upload the receipt PDF, or paste its text.'}, status=400)
+    parsed = home_receipt.parse(text)
+    if not parsed['items']:
+        return Response({'error': 'No items found. This works with Costco receipts for now; for others, use Paste a receipt.',
+                         'store': parsed['store']}, status=400)
+
+    locations, units, staples, stock = context(space, request.user_space)
+    # all of a food's own words count ("Whole chicken" isn't any chicken); only pack words are dropped
+    foods = [(f, set(words(f.name)) - home_receipt.PACK_WORDS) for f in Food.objects.filter(space=space).select_related('supermarket_category', 'preferred_unit')]
+    used = set(Ingredient.objects.filter(space=space, food__isnull=False).values_list('food_id', flat=True)) | \
+        set(InventoryEntry.objects.filter(space=space).values_list('food_id', flat=True))
+    known = remembered_costco(space)
+    unknown = [it['item_no'] for it in parsed['items'] if it['item_no'] not in known]
+    products = home_receipt.costco_products(unknown)
+    package = units.get('package')
+    note = f'{parsed["store"]} {parsed["date"]}' if parsed['date'] else parsed['store']
+
+    rows = []
+    for it in parsed['items']:
+        no = it['item_no']
+        food = known.get(no)
+        product = products.get(no)
+        if food and not product:
+            product = ((food.product_info or {}).get('costco') or {}).get(no)
+        pname = (product or {}).get('name') or ''
+        alternatives = suggest_foods(it['name'], pname, foods, used) if not food else []
+        if not food and alternatives:
+            food = alternatives[0]
+        count, size = home_receipt.pack(pname)
+        new_name = home_receipt.clean_name(pname) if pname else expand(it['name'])
+        if food:
+            d = defaults(food, locations, units)
+        else:
+            place, days = home_aisles.storage(Food(space=space, name=new_name))
+            loc = locations.get(place.lower()) or next(iter(locations.values()), None)
+            d = {'location_id': loc.id if loc else None, 'days': days, 'unit': unit_json(package)}
+        found = bool(product)
+        # not on either Costco site and nothing like it in the kitchen: probably not food (a toy, batteries ...)
+        skip = not found and not food and it['taxable']
+        rows.append({
+            **it, 'product': {**product, 'count': count, 'size': size} if product else None,
+            'remembered': no in known, 'food': food_row(food, locations, units, staples, stock) if food else None,
+            'alternatives': [{'id': f.id, 'name': f.name} for f in alternatives[1:4]],
+            'new_name': new_name[:128], 'amount': count, 'unit_id': (d['unit'] or {}).get('id') if count == 1 else (package.id if package else None),
+            'location_id': d['location_id'], 'days': d['days'], 'skip': skip,
+            # unknown pack size or a weighed item: check the amount once it's put away
+            'check_amount': not found,
+        })
+    return Response({'store': parsed['store'], 'date': parsed['date'], 'note': note, 'items': rows,
+                     'locations': [{'id': l.id, 'name': l.name} for l in locations.values()],
+                     'units': [unit_json(u) for u in sorted(units.values(), key=lambda u: u.name.lower())]})
+
+
+# ---- To check -----------------------------------------------------------------------------------
+
+def review_row(e, locations, units):
+    place, days = home_aisles.storage(e.food)
+    return {'id': e.id, 'food': {'id': e.food_id, 'name': e.food.name, 'image': (e.food.product_info or {}).get('image') or ''},
+            'amount': float(e.amount), 'unit_id': e.unit_id, 'location_id': e.inventory_location_id, 'expires': e.expires.isoformat() if e.expires else None,
+            'review': [x for x in e.review.split(',') if x], 'note': e.note or '', 'days': days,
+            'added': e.created_at.date().isoformat()}
+
+
+@api_view(['GET', 'POST'])
+@permission_classes(PERMS)
+def review(request):
+    space = request.space
+    if request.method == 'GET':
+        locations, units, _, _ = context(space, request.user_space)
+        qs = InventoryEntry.objects.filter(space=space, amount__gt=0).exclude(review='').select_related('food', 'unit', 'inventory_location').order_by('-created_at', 'id')
+        return Response({'items': [review_row(e, locations, units) for e in qs[:200]],
+                         'locations': [{'id': l.id, 'name': l.name} for l in locations.values()],
+                         'units': [unit_json(u) for u in sorted(units.values(), key=lambda u: u.name.lower())],
+                         'today': datetime.date.today().isoformat()})
+    d = request.data
+    try:
+        with transaction.atomic():
+            entry = InventoryEntry.objects.select_for_update(of=('self',)).filter(space=space, pk=d.get('entry_id')).select_related('food', 'unit').first()
+            if entry is None:
+                raise ValueError('That item is no longer in the pantry.')
+            if 'expires' in d:
+                body, status = home_pantry._adjust(request, {'action': 'edit', 'entry_id': entry.id, 'expires': d.get('expires') or None})
+                if status >= 400:
+                    raise ValueError(body.get('error') or 'Couldn’t save the date.')
+            if d.get('amount') not in (None, ''):
+                try:
+                    amount = Decimal(str(d['amount']))
+                except InvalidOperation:
+                    raise ValueError('Enter the amount as a number.')
+                if amount <= 0:
+                    raise ValueError('The amount has to be more than 0.')
+                unit = Unit.objects.filter(space=space, pk=d.get('unit_id')).first() if d.get('unit_id') else entry.unit
+                entry.refresh_from_db()
+                if amount != entry.amount or (unit and unit.id != entry.unit_id):
+                    old = entry.amount
+                    entry.amount, entry.unit = amount, unit
+                    entry.save(update_fields=['amount', 'unit', 'updated_at'])
+                    home_pantry.book(request, entry, InventoryLog.B_COUNT, old, entry.inventory_location, 'checked after receipt')
+            if d.get('location_id') and int(d['location_id']) != entry.inventory_location_id:
+                body, status = home_pantry._adjust(request, {'action': 'move', 'entry_id': entry.id, 'to_location_id': d['location_id']})
+                if status >= 400:
+                    raise ValueError(body.get('error') or 'Couldn’t move it.')
+            InventoryEntry.objects.filter(pk=entry.id).update(review='')
+    except ValueError as e:
+        return Response({'error': str(e)}, status=400)
+    return Response({'ok': True})
