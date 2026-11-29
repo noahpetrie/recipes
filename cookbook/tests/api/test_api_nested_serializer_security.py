@@ -1,12 +1,13 @@
 import json
 import pytest
 from django.contrib import auth
+from django.db.models import Model
 from django.urls import reverse
 from django_scopes import scopes_disabled
 
 from cookbook.models import (
     CustomFilter, Food, Household, InventoryEntry, InventoryLocation,
-    MealPlan, MealType, Recipe, RecipeBook, ShoppingList, ShoppingListEntry
+    MealPlan, MealType, Recipe, RecipeBook, ShoppingList, ShoppingListEntry, UserSpace
 )
 
 
@@ -285,3 +286,99 @@ def test_case5_recipe_book_custom_filter_isolation(space_1, g1_s1, u1_s1, u2_s1)
     assert r.status_code == 201
     res = json.loads(r.content)
     assert res['filter']['id'] == guest_filter.id
+
+
+def test_cant_write_nested_user(u1_s1, u1_s2, space_1):
+    u1_s1_user = auth.get_user(u1_s1)
+    u2_s2_user = auth.get_user(u1_s2)
+
+    url = reverse('api:recipebook-list')
+
+    # attemt to change a foreign user by sending a nested object
+    r = u1_s1.post(
+        url,
+        {
+            'name': 'Guest Book',
+            'shared': [
+                {'id': u1_s1_user.id, 'first_name': 'CHANGED_BY_API_CALL'},
+                {'id': u2_s2_user.id, 'first_name': 'CHANGED_BY_API_CALL'},
+            ],
+            'filter': None
+        },
+        content_type='application/json'
+    )
+
+    # book should be created
+    assert r.status_code == 201
+
+    # user should not be changed
+    u2_s2_user.refresh_from_db()
+    assert u2_s2_user.first_name != 'CHANGED_BY_API_CALL'
+
+    # shared list should be emtpy because you should not be able to share to foreign space
+    res = json.loads(r.content)
+    assert len(res['shared']) == 1
+    assert res['shared'][0]['id'] == u1_s1_user.id
+
+
+def test_can_nested_fk_escape_space(o_s1, space_1, space_2):
+    user_space_id = 0
+    with scopes_disabled():
+        household_space_1 = Household.objects.create(name='Household Space 1', space=space_1)
+        household_space_2 = Household.objects.create(name='Household Space 2', space=space_2)
+        user_space_id = UserSpace.objects.get(user=auth.get_user(o_s1)).id
+
+    url = reverse('api:userspace-detail', args=[user_space_id])
+    r = o_s1.patch(
+        url,
+        {'household': {'id': household_space_2.id, 'name': 'Hacked Household S2'}, 'groups': [{'id': 3, 'name': 'admin'}] },
+        content_type='application/json'
+    )
+    assert r.status_code == 200
+    response = json.loads(r.content)
+    print(response)
+    assert response['household'] == None
+
+    with scopes_disabled():
+        household_space_2.refresh_from_db()
+        assert household_space_2.name != 'Hacked Household S2'
+
+
+def test_can_nested_m2m_escape_space(u1_s1, space_1, space_2):
+    with scopes_disabled():
+        food_space_1 = Food.objects.create(name='Food Space 1', space=space_1)
+        food_space_2 = Food.objects.create(name='Food Space 2', space=space_2)
+
+    url = reverse('api:food-detail', args=[food_space_1.id])
+    r = u1_s1.patch(
+        url,
+        {'substitute': [{'id': food_space_2.id, 'name': 'Hacked Food S2'}]},
+        content_type='application/json'
+    )
+    assert r.status_code == 200
+    response = json.loads(r.content)
+    print(response)
+    assert response['substitute'] == []
+
+    with scopes_disabled():
+        food_space_2.refresh_from_db()
+        assert food_space_2.name != 'Hacked Food S2'
+        food_space_1.refresh_from_db()
+        assert not food_space_1.substitute.filter(id=food_space_2.id).exists()
+
+def test_can_add_foreign_user_to_shared(u1_s1, u1_s2, space_1):
+    with scopes_disabled():
+        book = RecipeBook.objects.create(space=space_1, created_by=auth.get_user(u1_s1), name='Test Recipe Book')
+
+    url = reverse('api:recipebook-detail', args=[book.id])
+    r = u1_s1.patch(
+        url,
+        {'shared': [{'id': auth.get_user(u1_s2).id,}]},
+        content_type='application/json'
+    )
+
+    # status is ok but shared set is filtered on the server to exclude foreign users
+    assert r.status_code == 200
+    with scopes_disabled():
+        book.refresh_from_db()
+        assert len(book.shared.all()) == 0

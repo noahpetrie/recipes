@@ -219,6 +219,8 @@ class MergeModelMixin:
 
 
 class PermissionModelMixin:
+    scoped_model = True
+
     @staticmethod
     def get_space_key():
         return ('space',)
@@ -866,7 +868,7 @@ class Food(ExportModelOperationsMixin('food'), TreeModel, PermissionModelMixin):
 
         # remove all inherited fields from food
         through = Food.inherit_fields.through
-        through.objects.all().delete()
+        through.objects.filter(food__space=space).all().delete()
 
         # food is going to inherit attributes
         if len(inherit) > 0:

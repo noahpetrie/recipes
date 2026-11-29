@@ -53,6 +53,7 @@ class ScopeMiddleware:
                          '/api/server-settings/current',  # server settings are needed to control layout on login page
                          '/metrics',  # prometheus metrics view (not secure as per prometheus default)
                          '/e/stripe/webhook/', # for hosted instance, need to add plugin ability to define no auth urls
+                         '/e/demo-auto-login/', # for hosted instance, need to add plugin ability to define no auth urls
                          # views for unauthenticated users
                          '/account/login',
                          '/account/signup',
@@ -124,13 +125,14 @@ class ScopeMiddleware:
                         # if the user could be authenticated annotate the space to the request
                         if auth := authenticator.authenticate(request):
                             user = auth[0]
-                            request.user = user
-                            user_space = user.userspace_set.filter(active=True).first()
-                            if user_space:
-                                request.space = user_space.space
-                                request.user_space = user_space
-                                with scope(space=request.space):
-                                    return self.get_response(request)
+                            if user.is_active:
+                                request.user = user
+                                user_space = user.userspace_set.filter(active=True).first()
+                                if user_space:
+                                    request.space = user_space.space
+                                    request.user_space = user_space
+                                    with scope(space=request.space):
+                                        return self.get_response(request)
                     except Exception:
                         pass
 
