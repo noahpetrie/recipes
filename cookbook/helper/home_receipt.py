@@ -12,8 +12,8 @@ home fork: read a store receipt (PDF or pasted text) into one row per item.
   pack(name)              (count, size text) from a product name: "4 × 160 g" -> (4, '160 g'), "32-pack" -> (32, '')
   product_words(name)     the words that say what a product is: brand-ish and "in olive oil" tails dropped
 
-  make_cutout(no, url)    the store's product photo (a studio shot on white) as a clean transparent cut-out in
-                          mediafiles/pantry/costco-<no>.png, like the hand-made pantry pictures; never raises
+  cutout(raw, name)       image bytes -> a clean transparent pantry picture in mediafiles/pantry/<name>.png
+  make_cutout(no, url)    the store's product photo for a Costco item as mediafiles/pantry/costco-<no>.png; never raises
 
 Only public product pages are read (no private search API). Once the person confirms what an item
 is, its item number is remembered on the food (Food.product_info['costco_items']), so the next
@@ -158,29 +158,28 @@ def product_words(name):
     return set(words(head)) - PACK_WORDS
 
 
-def make_cutout(no, url):
+def cutout(raw, filename, cut=True):
     """
-    download the product photo, flood-fill the white background from the edges to transparent, trim and save
-    it as /media/pantry/costco-<no>.png (about 760 px). Returns the media URL, or None if anything fails.
+    image bytes -> a pantry picture in mediafiles/pantry/<filename>.png (about 760 px), like the hand-made ones:
+    with cut=True a white/light background is flood-filled from the edges to transparent and trimmed; a photo
+    that isn't on a plain background (nothing would be left) is kept whole. Returns the media URL; raises ValueError.
     """
     import os
     from django.conf import settings
     from PIL import Image, ImageDraw, ImageFilter
     try:
-        no = re.sub(r'\D', '', str(no))[:10]
-        folder = os.path.join(settings.MEDIA_ROOT, 'pantry')
-        path = os.path.join(folder, f'costco-{no}.png')
-        media = f'{settings.MEDIA_URL.rstrip("/")}/pantry/costco-{no}.png'
-        if os.path.exists(path):
-            return media
-        from cookbook.helper.HelperFunctions import safe_request
-        r = safe_request('GET', url, headers={'User-Agent': UA}, timeout=20)
-        if r.status_code != 200 or len(r.content) > 15 * 1024 * 1024:
-            return None
-        im = Image.open(io.BytesIO(r.content)).convert('RGB')
-        im.thumbnail((900, 900), Image.LANCZOS)
-        w, h = im.size
-        probe, key = im.copy(), (255, 0, 255)
+        im = Image.open(io.BytesIO(raw))
+        im.load()
+    except Exception:
+        raise ValueError('That isn’t an image Kitchen can read.')
+    has_alpha = im.mode in ('RGBA', 'LA') or (im.mode == 'P' and 'transparency' in im.info)
+    im = im.convert('RGBA')
+    im.thumbnail((900, 900), Image.LANCZOS)
+    w, h = im.size
+    out = im
+    if cut and not (has_alpha and im.getpixel((0, 0))[3] == 0):  # already a cut-out: keep its transparency
+        rgb = im.convert('RGB')
+        probe, key = rgb.copy(), (255, 0, 255)
         step = max(1, min(w, h) // 60)
         edges = [(x, y) for x in range(0, w, step) for y in (0, h - 1)] + [(x, y) for y in range(0, h, step) for x in (0, w - 1)]
         for xy in edges:
@@ -190,14 +189,41 @@ def make_cutout(no, url):
         mask.putdata([0 if px == key else 255 for px in probe.getdata()])
         mask = mask.filter(ImageFilter.MinFilter(3)).filter(ImageFilter.GaussianBlur(0.8))
         bbox = mask.point(lambda v: 255 if v > 20 else 0).getbbox()
-        if not bbox or (bbox[2] - bbox[0]) * (bbox[3] - bbox[1]) < w * h * .05:
-            return None  # nothing left: not a product-on-white photo
-        out = im.convert('RGBA')
-        out.putalpha(mask)
-        out = out.crop(bbox)
-        out.thumbnail((760, 760), Image.LANCZOS)
-        os.makedirs(folder, exist_ok=True)
-        out.save(path, optimize=True)
-        return media
+        if bbox and (bbox[2] - bbox[0]) * (bbox[3] - bbox[1]) >= w * h * .05:
+            out = rgb.convert('RGBA')
+            out.putalpha(mask)
+            out = out.crop(bbox)
+    else:
+        bbox = im.getbbox()
+        out = im.crop(bbox) if bbox else im
+    out.thumbnail((760, 760), Image.LANCZOS)
+    folder = os.path.join(settings.MEDIA_ROOT, 'pantry')
+    os.makedirs(folder, exist_ok=True)
+    out.save(os.path.join(folder, f'{filename}.png'), optimize=True)
+    return f'{settings.MEDIA_URL.rstrip("/")}/pantry/{filename}.png'
+
+
+def fetch_image(url):
+    from cookbook.helper.HelperFunctions import safe_request
+    try:
+        r = safe_request('GET', url, headers={'User-Agent': UA}, timeout=20)
+    except Exception:
+        raise ValueError('Couldn’t reach that image address.')
+    if r.status_code != 200:
+        raise ValueError(f'Couldn’t download the image ({r.status_code}).')
+    if len(r.content) > 15 * 1024 * 1024:
+        raise ValueError('That image is too big (15 MB at most).')
+    return r.content
+
+
+def make_cutout(no, url):
+    """the store's product photo for a Costco item number as /media/pantry/costco-<no>.png; None if anything fails"""
+    import os
+    from django.conf import settings
+    try:
+        no = re.sub(r'\D', '', str(no))[:10]
+        if os.path.exists(os.path.join(settings.MEDIA_ROOT, 'pantry', f'costco-{no}.png')):
+            return f'{settings.MEDIA_URL.rstrip("/")}/pantry/costco-{no}.png'
+        return cutout(fetch_image(url), f'costco-{no}')
     except Exception:
         return None

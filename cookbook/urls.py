@@ -125,6 +125,7 @@ urlpatterns = [
     path('api/home/groceries/match/', home_groceries.match, name='api_home_groceries_match'),
     path('api/home/groceries/receipt/', home_groceries.receipt, name='api_home_groceries_receipt'),
     path('api/home/groceries/review/', home_groceries.review, name='api_home_groceries_review'),
+    path('api/home/food-image/', home_groceries.food_image, name='api_home_food_image'),
     # home fork: "Cooked it" takes what was used out of the pantry; expiring feeds the morning notification
     path('api/home/cooked/preview/', home_cooked.preview, name='api_home_cooked_preview'),
     path('api/home/cooked/', home_cooked.cooked, name='api_home_cooked'),

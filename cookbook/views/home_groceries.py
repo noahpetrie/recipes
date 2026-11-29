@@ -10,6 +10,8 @@ home fork: "Add groceries" — put a whole shop into the pantry at once.
                                      amount, place and how long it keeps
   GET  /api/home/groceries/review/   pantry batches added from a receipt that still need a best-before date
                                      or an amount/weight ("To check"); ?count=1 -> {count} for the reminders
+  POST /api/home/food-image/         {food_id, url} or multipart {food_id, file} [, cut=false]: makes the food's
+                                     pantry picture (a clean cut-out in /media/pantry, like the others) and sets it
   POST /api/home/groceries/review/   {entry_id, amount, unit_id, location_id, expires} saves the details and
                                      takes the batch off the list; {reopen: ['date', ...]} puts it back (Undo)
   POST /api/home/groceries/          {items: [{food_id | food_name, amount, unit_id, location_id, expires}],
@@ -475,3 +477,35 @@ def review(request):
     except ValueError as e:
         return Response({'error': str(e)}, status=400)
     return Response({'ok': True})
+
+
+
+# ---- food pictures ---------------------------------------------------------------------------------
+
+@api_view(['POST'])
+@permission_classes(PERMS)
+def food_image(request):
+    import secrets
+    from django.utils.text import slugify
+    food = Food.objects.filter(space=request.space, pk=request.data.get('food_id')).first()
+    if food is None:
+        return Response({'error': 'Choose a food.'}, status=400)
+    upload, url = request.FILES.get('file'), str(request.data.get('url') or '').strip()
+    cut = str(request.data.get('cut', 'true')).lower() not in ('false', '0', 'no')
+    try:
+        if upload:
+            if upload.size > 15 * 1024 * 1024:
+                raise ValueError('That image is too big (15 MB at most).')
+            raw, source = upload.read(), 'uploaded'
+        elif url.startswith(('http://', 'https://')):
+            raw, source = home_receipt.fetch_image(url), url
+        else:
+            raise ValueError('Send an image file or an http(s) image URL.')
+        media = home_receipt.cutout(raw, f'{slugify(food.name)[:60] or "food"}-{secrets.token_hex(3)}', cut=cut)
+    except ValueError as e:
+        return Response({'error': str(e)}, status=400)
+    info = dict(food.product_info or {})
+    info.update({'image': media, 'image_source': source[:500], 'image_credit': 'cut out' if cut else 'as given'})
+    food.product_info = info
+    food.save(update_fields=['product_info'])
+    return Response({'food_id': food.id, 'name': food.name, 'image': media})
