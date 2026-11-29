@@ -207,7 +207,9 @@
 
 <script setup lang="ts">
 // home fork: put a whole shop into the pantry at once (cookbook/views/home_groceries.py)
-import {computed, onMounted, reactive, ref} from 'vue'
+import {computed, onMounted, reactive, ref, watch} from 'vue'
+import {useRoute} from 'vue-router'
+import {loadToCheck} from '@/composables/useToCheck'
 import {useDisplay} from 'vuetify'
 import {useDjangoUrls} from '@/composables/useDjangoUrls'
 import {getCookie} from '@/utils/cookie'
@@ -227,7 +229,9 @@ type CheckRow = { id: number, food: { id: number, name: string, image: string },
     expires: string | null, review: string[], note: string, days: number | null, added: string, saving?: boolean }
 
 const data = ref<{ foods: GroceryFood[], locations: { id: number, name: string }[], units: Unit[], today: string } | null>(null)
-const mode = ref<'pick' | 'paste' | 'receipt' | 'check'>(new URLSearchParams(location.search).get('tab') == 'check' ? 'check' : 'pick')
+const route = useRoute()
+const mode = ref<'pick' | 'paste' | 'receipt' | 'check'>(route.query.tab == 'check' ? 'check' : 'pick')
+watch(() => route.query.tab, t => { if (t == 'check') mode.value = 'check' })
 const receiptFile = ref<File | File[] | null>(null)
 const reading = ref(false)
 const rcpt = ref<{ store: string, date: string, note: string, items: ReceiptRow[], locations: Place[], units: Unit[] } | null>(null)
@@ -272,6 +276,7 @@ async function loadChecks() {
     try {
         const r = await api('groceries/review/')
         checks.value = r.items
+        loadToCheck()
         checkUnits.value = r.units
         checkLocations.value = r.locations
     } catch (e: any) {
@@ -358,6 +363,7 @@ async function saveCheck(c: CheckRow, noDate = false) {
         await api('groceries/review/', {entry_id: c.id, amount: c.amount, unit_id: c.unit_id, location_id: c.location_id,
             expires: noDate ? null : (c.expires || null)})
         checks.value = checks.value.filter(x => x.id != c.id)
+        loadToCheck()
         pantryVersion.value++
     } catch (e: any) {
         error.value = `${c.food.name}: ${e.message}`

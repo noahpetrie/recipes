@@ -19,6 +19,7 @@
                         </v-list>
                     </v-menu>
                 </v-btn>
+                <v-btn v-if="toCheck" color="warning" variant="tonal" prepend-icon="fa-solid fa-clipboard-check" :to="{name: 'GroceriesPage', query: {tab: 'check'}}">To check ({{ toCheck }})</v-btn>
                 <v-btn color="primary" variant="flat" prepend-icon="fa-solid fa-basket-shopping" :to="{name: 'GroceriesPage'}">Add groceries</v-btn>
             </div>
         </header>
@@ -201,6 +202,7 @@ import {ApiApi, type Food, type InventoryEntry, type InventoryLocation} from '@/
 import PantryProductImage from '@/components/display/PantryProductImage.vue'
 import VModelSelect from '@/components/inputs/VModelSelect.vue'
 import {daysUntil, fmtDate, inputPaused, openScanPanel, pantryApi, pantryVersion, scanPanel, scanStatus} from '@/composables/useScan'
+import {loadToCheck, toCheck} from '@/composables/useToCheck'
 import {entryGroup, EXPIRY_WINDOW_DAYS, expiryDay, groupProducts, loadInventory, quantity, totalText} from '@/utils/pantry'
 
 const items = ref<InventoryEntry[]>([])
@@ -391,7 +393,7 @@ async function loadCounts() {
 function refresh() { loadItems(); loadCounts(); loadCatalog() }
 watch(pantryVersion, refresh)
 watch(() => scanPanel.open, open => { if (!open) loadCounts() })
-onMounted(() => { refresh(); window.addEventListener('focus', refresh) })
+onMounted(() => { refresh(); loadToCheck(); window.addEventListener('focus', refresh); window.addEventListener('focus', loadToCheck) })
 onUnmounted(() => { sequence++; countSequence++; observer?.disconnect(); window.removeEventListener('focus', refresh) })
 </script>
 

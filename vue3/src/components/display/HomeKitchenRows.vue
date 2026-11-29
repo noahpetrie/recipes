@@ -1,6 +1,14 @@
 <template>
     <!-- home fork: the start page's kitchen rows, from "Ready to Cook" (cookbook/views/home_cook.py) -->
     <div v-if="data" class="kitchen-rows mt-4">
+        <v-sheet v-if="toCheck" rounded="lg" border class="pa-4 mb-6 d-flex align-center flex-wrap ga-3">
+            <v-icon icon="fa-solid fa-clipboard-check" color="warning" />
+            <div class="flex-grow-1" style="min-width: 220px">
+                <div class="font-weight-medium">{{ toCheck }} {{ toCheck == 1 ? 'item' : 'items' }} from your shopping to check</div>
+                <div class="text-body-2 text-medium-emphasis">Add best-before dates (and weights where needed) as you put things away.</div>
+            </div>
+            <v-btn color="primary" variant="flat" prepend-icon="fa-solid fa-clipboard-check" :to="{name: 'GroceriesPage', query: {tab: 'check'}}">Check now</v-btn>
+        </v-sheet>
         <v-sheet v-if="data.staples == 0 || data.in_stock == 0" rounded="lg" border class="pa-4 mb-6 d-flex align-center flex-wrap ga-3">
             <v-icon icon="fa-solid fa-fire-burner" color="primary" />
             <div class="flex-grow-1" style="min-width: 220px">
@@ -41,6 +49,7 @@ import {useHomeCols} from '@/composables/useHomeCols'
 import {computed, onMounted, ref, watch, watchEffect} from 'vue'
 import {useDjangoUrls} from '@/composables/useDjangoUrls'
 import {pantryVersion} from '@/composables/useScan'
+import {loadToCheck, toCheck} from '@/composables/useToCheck'
 import {useHomeShown} from '@/composables/useHomeShown'
 
 type Cookable = { id: number, name: string, image: string | null, total: number, have: number, missing: { id: number, name: string }[], equipment_missing?: { id: number, name: string }[], expiring: { id: number, name: string, expires: string }[] }
@@ -79,7 +88,7 @@ const homeShown = useHomeShown(0)
 watchEffect(() => homeShown.claim(rows.value.flatMap(row => row.recipes.map(r => r.id))))
 
 watch(pantryVersion, load)
-onMounted(load)
+onMounted(() => { load(); loadToCheck() })
 </script>
 
 <style scoped>

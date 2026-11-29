@@ -9,7 +9,7 @@ home fork: "Add groceries" — put a whole shop into the pantry at once.
                                      product pages, cookbook/helper/home_receipt.py), the suggested food,
                                      amount, place and how long it keeps
   GET  /api/home/groceries/review/   pantry batches added from a receipt that still need a best-before date
-                                     or an amount/weight ("To check")
+                                     or an amount/weight ("To check"); ?count=1 -> {count} for the reminders
   POST /api/home/groceries/review/   {entry_id, amount, unit_id, location_id, expires} saves the details and
                                      takes the batch off the list
   POST /api/home/groceries/          {items: [{food_id | food_name, amount, unit_id, location_id, expires}],
@@ -370,6 +370,8 @@ def review(request):
     if request.method == 'GET':
         locations, units, _, _ = context(space, request.user_space)
         qs = InventoryEntry.objects.filter(space=space, amount__gt=0).exclude(review='').select_related('food', 'unit', 'inventory_location').order_by('-created_at', 'id')
+        if request.query_params.get('count'):
+            return Response({'count': qs.count()})
         return Response({'items': [review_row(e, locations, units) for e in qs[:200]],
                          'locations': [{'id': l.id, 'name': l.name} for l in locations.values()],
                          'units': [unit_json(u) for u in sorted(units.values(), key=lambda u: u.name.lower())],
