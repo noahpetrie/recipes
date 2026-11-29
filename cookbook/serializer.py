@@ -2178,7 +2178,8 @@ class InventoryEntrySerializer(SpacedModelSerializer, WritableNestedModelSeriali
         model = InventoryEntry
         fields = (
             'id', 'inventory_location', 'sub_location', 'code',
-            'food', 'unit', 'amount', 'expires', 'note', 'label', 'created_at', 'created_by', 'group'
+            'food', 'unit', 'amount', 'expires', 'note', 'label', 'created_at', 'created_by', 'group',
+            'package', 'portion', 'packed_on',  # home fork
         )
         read_only_fields = ('id', 'created_at', 'created_by')
 

@@ -65,6 +65,16 @@ public here, as the AGPL requires.
   labels open that one item (Item label mode forces label lookups). A scan arriving during an
   unsaved edit asks to discard or waits ("Finish this first"); a retail barcode scanned into a
   panel field is taken as a scan and the field restored. Scanner status pill in the Pantry header.
+- **Packaging, Split & freeze, leftovers** (2.7.8-home.13; `cookbook/views/home_portions.py`, SplitFreezeDialog.vue,
+  LeftoversDialog.vue). Pantry batches have `package`, `portion` and `packed_on` (migration 0251): "5 bags, 468 g each,
+  vacuum-sealed bag, packed Nov 29". *Split & freeze* (a batch's actions, pantry page and scan panel;
+  `POST /api/home/split/`, `preview` to try) packs part or all of a batch into N packages, shared out evenly when it's
+  weighed, in the freezer with a frozen best-before (vacuum sealing ~doubles it); the rest stays put. Undo = the pantry
+  undo on both log ids. *Leftovers* (pantry header button, and a step in Cooked it; `POST /api/home/leftovers/`) go in as
+  "Leftover <dish>" in servings with the dish's picture, ignore_shopping, fridge 4 days / freezer 3 months. Split and
+  leftover add logs are noted "split from" / "leftovers" so Buy again doesn't count them as purchases. Cooked it
+  converts a recipe's need into whole packages of a packed batch (900 g → 2 bags of 468 g). Scanning starts at the
+  product's usual place (`food_json.usual_place`: where it was last put, else its kind, frozen → Freezer).
 - **Receipt import + To check** (2.7.8-home.2; `cookbook/helper/home_receipt.py`, `home_groceries.receipt/review`,
   GroceriesPage.vue tabs *Upload a receipt* and *To check*). Upload a receipt PDF (pypdf; Costco's text PDF runs
   item number, name and price together: `2066220CH CHICKEN 16.99 N`); Costco lines and instant savings

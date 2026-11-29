@@ -95,6 +95,10 @@ export interface InventoryEntry {
      * @memberof InventoryEntry
      */
     note?: string | null;
+    /** home fork: what each one is packed in, how much is in each, when it was packed/frozen (YYYY-MM-DD) */
+    _package?: string;
+    portion?: string;
+    packedOn?: string | null;
     /**
      * 
      * @type {string}
@@ -153,6 +157,9 @@ export function InventoryEntryFromJSONTyped(json: any, ignoreDiscriminator: bool
         'amount': json['amount'] == null ? undefined : json['amount'],
         'expires': json['expires'] == null ? undefined : (new Date(json['expires'])),
         'note': json['note'] == null ? undefined : json['note'],
+        '_package': json['package'] ?? '',
+        'portion': json['portion'] ?? '',
+        'packedOn': json['packed_on'] ?? null,
         'label': json['label'],
         'createdAt': (new Date(json['created_at'])),
         'createdBy': json['created_by'],
@@ -180,6 +187,9 @@ export function InventoryEntryToJSONTyped(value?: Omit<InventoryEntry, 'label'|'
         'amount': value['amount'],
         'expires': value['expires'] == null ? value['expires'] : value['expires'].toISOString().substring(0,10),
         'note': value['note'],
+        'package': value['_package'],
+        'portion': value['portion'],
+        'packed_on': value['packedOn'],
     };
 }
 

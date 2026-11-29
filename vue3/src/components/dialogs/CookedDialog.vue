@@ -26,13 +26,29 @@
                         <v-btn size="x-small" variant="text" title="Used it all" @click="i.amount = batch(i)?.amount ?? i.amount">All</v-btn>
                     </div>
                 </div>
+                <!-- home fork: leftovers go in the pantry too (cookbook/views/home_portions.py) -->
+                <div v-if="!loading && !error" class="cooked-left">
+                    <div class="min-w-0">
+                        <div class="font-weight-medium">Leftovers?</div>
+                        <div class="text-caption text-medium-emphasis">{{ leftovers ? `Saved as “Leftover ${data?.title || title}”, good until ${niceDay(leftExpiry)}` : 'Save what’s left so it shows up in the pantry' }}</div>
+                    </div>
+                    <div class="cooked-left-ctl">
+                        <v-btn icon="fa-solid fa-minus" size="x-small" variant="tonal" :disabled="leftovers <= 0" aria-label="One fewer serving" @click="leftovers--" />
+                        <span class="cooked-left-n" aria-live="polite">{{ leftovers }}</span>
+                        <v-btn icon="fa-solid fa-plus" size="x-small" variant="tonal" aria-label="One more serving" @click="leftovers++" />
+                        <span class="text-body-2 text-medium-emphasis">{{ leftovers == 1 ? 'serving' : 'servings' }}</span>
+                    </div>
+                    <v-btn-toggle v-if="leftovers > 0 && places.length > 1" v-model="leftPlace" mandatory density="compact" variant="outlined" divided class="cooked-left-place">
+                        <v-btn v-for="l in places" :key="l.id" :value="l.id" size="small">{{ l.name }}</v-btn>
+                    </v-btn-toggle>
+                </div>
             </v-card-text>
             <v-card-actions class="px-4 pb-4 flex-wrap ga-2">
                 <v-btn variant="text" @click="open = false">Cancel</v-btn>
                 <v-spacer />
-                <v-btn v-if="data?.recipe_id" variant="outlined" :loading="saving == 'made'" :disabled="!!saving" @click="save(true)">Just mark made</v-btn>
-                <v-btn color="primary" variant="flat" :loading="saving == 'take'" :disabled="!!saving || ticked.length == 0 || ticked.some(i => !(i.amount > 0))" @click="save(false)">
-                    Take {{ ticked.length }} {{ ticked.length == 1 ? 'item' : 'items' }}<template v-if="data?.recipe_id"> &amp; mark made</template>
+                <v-btn v-if="data?.recipe_id && !leftovers" variant="outlined" :loading="saving == 'made'" :disabled="!!saving" @click="save(true)">Just mark made</v-btn>
+                <v-btn color="primary" variant="flat" :loading="saving == 'take'" :disabled="!!saving || (ticked.length == 0 && !leftovers) || ticked.some(i => !(i.amount > 0))" @click="save(false)">
+                    {{ mainLabel }}
                 </v-btn>
             </v-card-actions>
         </v-card>
@@ -46,6 +62,7 @@ import {useDjangoUrls} from '@/composables/useDjangoUrls'
 import {getCookie} from '@/utils/cookie'
 import {pantryVersion} from '@/composables/useScan'
 import {MessageType, useMessageStore} from '@/stores/MessageStore'
+import {addDays, homeApi, niceDay} from '@/utils/homeApi'
 
 type Unit = { id: number, name: string, plural_name: string } | null
 type Batch = { entry_id: number, food: string, amount: number, unit: Unit, location: string, expires: string | null, image: string }
@@ -61,6 +78,17 @@ const loading = ref(false)
 const saving = ref<'' | 'take' | 'made'>('')
 const error = ref('')
 const ticked = computed(() => items.value.filter(i => i.on))
+const leftovers = ref(0)
+const places = ref<{ id: number, name: string, is_freezer: boolean }[]>([])
+const leftPlace = ref<number | null>(null)
+const leftExpiry = computed(() => addDays(places.value.find(l => l.id == leftPlace.value)?.is_freezer ? 90 : 4))
+const mainLabel = computed(() => {
+    const parts = []
+    if (ticked.value.length) parts.push(`Take ${ticked.value.length} ${ticked.value.length == 1 ? 'item' : 'items'}`)
+    if (leftovers.value) parts.push(parts.length ? 'save leftovers' : 'Save leftovers')
+    if (data.value?.recipe_id) parts.push('mark made')
+    return parts.length > 1 ? parts.slice(0, -1).join(', ') + ' & ' + parts[parts.length - 1] : parts[0] || 'Take items'
+})
 
 async function api(path: string, body: any) {
     const {getDjangoUrl} = useDjangoUrls()
@@ -77,6 +105,11 @@ watch(open, async o => {
     error.value = ''
     data.value = null
     items.value = []
+    leftovers.value = 0
+    homeApi('portions/').then(r => {
+        places.value = r.locations.filter((l: any) => l.is_freezer || l.id == r.fridge?.id)
+        leftPlace.value = r.fridge?.id ?? places.value[0]?.id ?? null
+    }).catch(() => { /* leftovers just default to the fridge */ })
     try {
         data.value = await api('cooked/preview/', {plan_id: props.planId, recipe_id: props.recipeId, servings: props.servings})
         items.value = data.value!.items
@@ -104,10 +137,12 @@ async function save(justMade: boolean) {
     try {
         const r = await api('cooked/', {
             request_id: crypto.randomUUID?.() ?? String(Date.now()), recipe_id: data.value?.recipe_id, servings: data.value?.servings,
-            title: data.value?.title, items: justMade ? [] : ticked.value.map(i => ({entry_id: i.entry_id, amount: i.amount})),
+            title: data.value?.title, plan_id: props.planId, items: justMade ? [] : ticked.value.map(i => ({entry_id: i.entry_id, amount: i.amount})),
+            leftovers: leftovers.value > 0 ? {portions: leftovers.value, location_id: leftPlace.value} : null,
         })
-        const msg = justMade ? `Marked ${data.value?.title} as made.`
-            : `Took ${r.taken} ${r.taken == 1 ? 'item' : 'items'} from the pantry${data.value?.recipe_id ? ' and marked it made' : ''}.`
+        let msg = justMade ? `Marked ${data.value?.title} as made.`
+            : r.taken ? `Took ${r.taken} ${r.taken == 1 ? 'item' : 'items'} from the pantry${data.value?.recipe_id ? ' and marked it made' : ''}.` : data.value?.recipe_id ? `Marked ${data.value?.title} as made.` : ''
+        if (r.leftovers?.message) msg = `${msg} ${r.leftovers.message}.`.trim()
         useMessageStore().addMessage(MessageType.SUCCESS, msg, 4000)
         pantryVersion.value++
         emit('done', !!data.value?.recipe_id)
@@ -132,6 +167,12 @@ async function save(justMade: boolean) {
 .cooked-amount input { width: 76px; height: 32px; padding: 0 8px; border-radius: 6px; border: 1px solid rgba(var(--v-theme-on-surface), .2);
     background: rgb(var(--v-theme-surface)); color: inherit; font: inherit; }
 .cooked-amount input:focus { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: -1px; }
+.cooked-left { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; margin-top: 14px; padding: 12px; border-radius: 10px;
+    background: rgba(var(--v-theme-on-surface), .04); }
+.cooked-left > .min-w-0 { flex: 1 1 200px; }
+.cooked-left-ctl { display: flex; align-items: center; gap: 8px; }
+.cooked-left-n { min-width: 1.5em; text-align: center; font-weight: 600; }
+.cooked-left-place { flex-basis: 100%; }
 @media (max-width: 560px) {
     .cooked-row { flex-wrap: wrap; }
     .cooked-amount { width: 100%; padding-left: 82px; }

@@ -20,6 +20,7 @@
                     </v-menu>
                 </v-btn>
                 <v-btn v-if="toCheck" color="warning" variant="tonal" prepend-icon="fa-solid fa-clipboard-check" :to="{name: 'GroceriesPage', query: {tab: 'check'}}">To check ({{ toCheck }})</v-btn>
+                <v-btn variant="outlined" prepend-icon="fa-solid fa-bowl-food" @click="leftoversOpen = true">Leftovers</v-btn>
                 <v-btn color="primary" variant="flat" prepend-icon="fa-solid fa-basket-shopping" :to="{name: 'GroceriesPage'}">Add groceries</v-btn>
             </div>
         </header>
@@ -110,6 +111,7 @@
                         <article v-for="batch in selectedProduct.batches" :key="batch.id" class="batch-card mt-4 pa-4">
                             <div class="d-flex justify-space-between flex-wrap ga-2"><h3 class="text-subtitle-1 font-weight-bold">{{ quantity(batch.amount ?? 0, batch.unit) }}<span v-if="entryGroup(batch)?.amount != null && entryGroup(batch)?.unit?.id != batch.unit?.id" class="font-weight-regular text-medium-emphasis"> ({{ quantity(entryGroup(batch)!.amount!, {name: entryGroup(batch)!.unit!.name, pluralName: entryGroup(batch)!.unit!.plural_name} as any) }})</span><span v-if="batch.food && batch.food.id != selectedProduct.food?.id" class="font-weight-regular"> · {{ batch.food.name }}</span></h3><span class="text-body-2">Item label #{{ batch.code || 'Not assigned' }}</span></div>
                             <p>{{ batch.inventoryLocation?.name || 'Unassigned' }}<span v-if="batch.subLocation"> · {{ batch.subLocation }}</span></p>
+                            <p v-if="batch.portion || batch._package || batch.packedOn" class="text-body-2 mt-1"><v-icon icon="fa-solid fa-box" size="x-small" class="me-1 text-medium-emphasis" />{{ packageText({package: batch._package, portion: batch.portion, packed_on: batch.packedOn}, !!batch.inventoryLocation?.isFreezer) }}</p>
                             <p class="text-body-2 text-medium-emphasis mt-1">Expiry: {{ fmtDate(expiryDay(batch)) || 'Not recorded' }}</p>
                             <p v-if="batch.note" class="text-body-2 mt-1">{{ batch.note }}</p>
                             <div v-if="batch.food?.id" class="d-flex flex-wrap ga-2 mt-3">
@@ -192,6 +194,8 @@
             </v-card>
         </v-dialog>
         <v-snackbar v-model="mergeDone" :timeout="4000" color="success">{{ mergeMessage }}</v-snackbar>
+        <split-freeze-dialog v-model="splitOpen" :entry="splitEntry" />
+        <leftovers-dialog v-model="leftoversOpen" />
     </v-container>
 </template>
 
@@ -200,6 +204,9 @@ import {computed, onMounted, onUnmounted, ref, watch} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
 import {ApiApi, type Food, type InventoryEntry, type InventoryLocation} from '@/openapi'
 import PantryProductImage from '@/components/display/PantryProductImage.vue'
+import SplitFreezeDialog, {type SplitEntry} from '@/components/dialogs/SplitFreezeDialog.vue'
+import LeftoversDialog from '@/components/dialogs/LeftoversDialog.vue'
+import {packageText} from '@/utils/homeApi'
 import VModelSelect from '@/components/inputs/VModelSelect.vue'
 import {daysUntil, fmtDate, inputPaused, openScanPanel, pantryApi, pantryVersion, scanPanel, scanStatus} from '@/composables/useScan'
 import {loadToCheck, toCheck} from '@/composables/useToCheck'
@@ -295,10 +302,20 @@ const scannerState = computed(() => {
 const hasFilters = computed(() => !!(search.value || food.value || location.value))
 function resetFilters() { search.value = ''; food.value = null; location.value = null }
 function expiryColor(day: string) { const days = daysUntil(day)!; return days < 0 ? 'error' : days <= EXPIRY_WINDOW_DAYS ? 'warning' : undefined }
-const batchActions = [{tab: 'use', label: 'Use / remove'}, {tab: 'add', label: 'Add stock'}, {tab: 'count', label: 'Set quantity'}, {tab: 'move', label: 'Move'}, {tab: 'details', label: 'Edit expiry / details'}, {tab: 'duplicate', label: 'Duplicate'}]
+const batchActions = [{tab: 'use', label: 'Use / remove'}, {tab: 'add', label: 'Add stock'}, {tab: 'split', label: 'Split & freeze'}, {tab: 'count', label: 'Set quantity'}, {tab: 'move', label: 'Move'}, {tab: 'details', label: 'Edit expiry / details'}, {tab: 'duplicate', label: 'Duplicate'}]
 function batchAction(batch: InventoryEntry, tab: string) {
+    if (tab == 'split') return openSplit(batch)
     selectedKey.value = null
     openScanPanel({mode: 'lookup', foodId: batch.food.id, entryId: batch.id, tab})
+}
+// home fork: split & freeze, leftovers (cookbook/views/home_portions.py)
+const leftoversOpen = ref(false)
+const splitOpen = ref(false)
+const splitEntry = ref<SplitEntry | null>(null)
+function openSplit(b: InventoryEntry) {
+    splitEntry.value = {id: b.id!, food: b.food.name, amount: Number(b.amount ?? 0), unitId: b.unit?.id ?? null, unitName: b.unit?.name ?? '',
+        amountText: quantity(b.amount ?? 0, b.unit), location: b.inventoryLocation?.name ?? '', image: (b.food as any)?.productImage || selectedProduct.value?.food?.productImage}
+    splitOpen.value = true
 }
 // grouping a product under a general food
 const lineBarcodes = computed(() => [...new Set([selectedProduct.value?.food, ...(selectedProduct.value?.batches ?? []).map(b => b.food)]

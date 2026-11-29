@@ -71,13 +71,30 @@ def entry_json(e):
         'location': location_json(e.inventory_location), 'sub_location': e.sub_location or '',
         'expires': e.expires.isoformat() if e.expires else None, 'note': e.note or '',
         'counted_at': e.counted_at.isoformat() if e.counted_at else None,
+        'package': e.package or '', 'portion': e.portion or '', 'packed_on': e.packed_on.isoformat() if e.packed_on else None,
         'updated_at': e.updated_at.isoformat(), 'food': {'id': e.food_id, 'name': e.food.name},
     }
 
 
+def usual_place(food):
+    """where this food usually goes: where it was last put, else where its kind keeps (frozen -> Freezer); a location id or None"""
+    try:
+        last = InventoryLog.objects.filter(space=food.space, entry__food=food, booking_type__in=[InventoryLog.B_ADD, InventoryLog.B_MOVE]) \
+            .exclude(note__startswith='split').order_by('-id').values_list('new_inventory_location_id', flat=True).first()
+        if last:
+            return last
+        from cookbook.helper.home_aisles import storage
+        name = storage(food)[0]
+        qs = InventoryLocation.objects.filter(space=food.space)
+        loc = (qs.filter(is_freezer=True).order_by('id').first() if name == 'Freezer' else None) or qs.filter(name__iexact=name).first()
+        return loc.id if loc else None
+    except Exception:
+        return None
+
+
 def food_json(f):
     return {'id': f.id, 'name': f.name, 'plural_name': f.plural_name or '', 'barcodes': [b for b in (f.barcodes or '').split() if b],
-            'preferred_unit': unit_json(f.preferred_unit), 'product': f.product_info or None}
+            'preferred_unit': unit_json(f.preferred_unit), 'product': f.product_info or None, 'usual_place': usual_place(f)}
 
 
 def stock_json(space, food):
@@ -157,11 +174,11 @@ def book(request, entry, kind, old_amount, old_location, note=''):
         note=(note or '')[:256], created_by=request.user)
 
 
-def new_entry(request, food, unit, amount, location, sub_location='', expires=None, code=None, note=''):
+def new_entry(request, food, unit, amount, location, sub_location='', expires=None, code=None, note='', package='', portion='', packed_on=None):
     e = InventoryEntry.objects.create(
         space=request.space, created_by=request.user, food=food, unit=unit, amount=amount,
         inventory_location=location, sub_location=sub_location or '', expires=expires or None,
-        code=(code or None), note=note or None)
+        code=(code or None), note=note or None, package=package or '', portion=portion or '', packed_on=packed_on)
     if not e.code:
         e.code = hex(e.id)[2:].upper()
         e.save(update_fields=['code'])
@@ -301,6 +318,8 @@ def _adjust(request, d):
             raise ValueError('Choose where it goes.')
         sub = (d.get('sub_location') or '').strip()[:64]
         expires = date_or_none(d.get('expires'))
+        package, portion = (d.get('package') or '').strip()[:48], (d.get('portion') or '').strip()[:32]
+        packed_on = date_or_none(d.get('packed_on'))
         code = (d.get('code') or '').strip()[:16] or None
         if code and label_taken(space, code):
             raise ValueError(f'Label #{code} is already on another item.')
@@ -319,7 +338,8 @@ def _adjust(request, d):
             # same food, unit, place and expiry: one batch (a custom label always means its own item)
             same_shelf = Q(sub_location=sub) | (Q(sub_location__isnull=True) if not sub else Q(pk__in=[]))
             target = InventoryEntry.objects.select_for_update(of=('self',)).filter(
-                same_shelf, space=space, food=food, unit=unit, inventory_location=location, expires=expires, amount__gt=0
+                same_shelf, space=space, food=food, unit=unit, inventory_location=location, expires=expires, amount__gt=0,
+                package=package, portion=portion,
             ).order_by('id').first()
         if target:
             old, old_loc = target.amount, target.inventory_location
@@ -328,8 +348,8 @@ def _adjust(request, d):
             log = book(request, target, InventoryLog.B_ADD, old, old_loc)
             entry = target
         else:
-            entry = new_entry(request, food, unit, amount, location, sub, expires, code, d.get('note'))
-            log = book(request, entry, InventoryLog.B_ADD, Decimal(0), location)
+            entry = new_entry(request, food, unit, amount, location, sub, expires, code, d.get('note'), package, portion, packed_on)
+            log = book(request, entry, InventoryLog.B_ADD, Decimal(0), location, (d.get('log_note') or '')[:256])
         msg = f'Added {qty(amount, unit)} of {food.name} to {location.name}'
 
     elif action == 'remove':
@@ -380,7 +400,7 @@ def _adjust(request, d):
             entry.amount -= amount
             entry.save()
             log = book(request, entry, InventoryLog.B_MOVE, old, old_loc, f'{qty(amount, entry.unit)} to {to.name}')
-            moved = new_entry(request, entry.food, entry.unit, amount, to, to_sub, entry.expires, None, entry.note)
+            moved = new_entry(request, entry.food, entry.unit, amount, to, to_sub, entry.expires, None, entry.note, entry.package, entry.portion, entry.packed_on)
             book(request, moved, InventoryLog.B_MOVE, Decimal(0), old_loc, f'from #{entry.code}')
             entry = moved
         msg = f'Moved {qty(amount, entry.unit)} of {entry.food.name} from {old_loc.name} to {to.name}'
@@ -400,6 +420,13 @@ def _adjust(request, d):
         if 'note' in d and (d['note'] or '') != (entry.note or ''):
             entry.note = (d['note'] or '')[:256] or None
             changed.append('note')
+        for f, size in (('package', 48), ('portion', 32)):
+            if f in d and (d[f] or '').strip() != (getattr(entry, f) or ''):
+                setattr(entry, f, (d[f] or '').strip()[:size])
+                changed.append(f)
+        if 'packed_on' in d and date_or_none(d['packed_on']) != entry.packed_on:
+            entry.packed_on = date_or_none(d['packed_on'])
+            changed.append('packed date')
         if 'code' in d and d['code'] and d['code'] != entry.code:
             code = str(d['code']).strip()[:16]
             if label_taken(space, code, exclude_id=entry.id):

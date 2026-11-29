@@ -12,6 +12,7 @@ home fork: "Cooked it": cooking takes what was used out of the pantry.
                                    consumed, logged, undoable); a recipe also gets a cook log entry ("Made").
 """
 import datetime
+import re
 from decimal import Decimal, InvalidOperation
 
 from django.core.cache import caches
@@ -23,8 +24,8 @@ from rest_framework.response import Response
 
 from cookbook.helper.permission_helper import get_household_user_ids
 from cookbook.helper.unit_conversion_helper import UnitConversionHelper
-from cookbook.models import CookLog, Food, Ingredient, InventoryEntry, MealPlan, Recipe
-from cookbook.views import home_pantry
+from cookbook.models import CookLog, Food, Ingredient, InventoryEntry, MealPlan, Recipe, Unit
+from cookbook.views import home_pantry, home_portions
 from cookbook.views.home_pantry import PERMS, num, unit_json
 
 IDEMPOTENCY_SECONDS = 15 * 60
@@ -43,7 +44,7 @@ def batches_for(space, food):
 def batch_json(e):
     return {'entry_id': e.id, 'food': e.food.name, 'amount': num(e.amount), 'unit': unit_json(e.unit),
             'location': e.inventory_location.name if e.inventory_location_id else '', 'expires': e.expires.isoformat() if e.expires else None,
-            'image': (e.food.product_info or {}).get('image') or ''}
+            'image': (e.food.product_info or {}).get('image') or '', 'package': e.package or '', 'portion': e.portion or ''}
 
 
 def convert(helper, amount, unit, food, to_unit):
@@ -61,6 +62,29 @@ def convert(helper, amount, unit, food, to_unit):
     except Exception:
         return None
     return None
+
+
+def portion_of(entry):
+    """(amount, Unit) in each package of a packed batch ("500 g" each), or None"""
+    m = re.match(r'^\s*(\d+(?:\.\d+)?)\s*([A-Za-z][\w ]*?)\s*(?:each)?\s*$', entry.portion or '')
+    if not m:
+        return None
+    unit = Unit.objects.filter(space=entry.space, name__iexact=m.group(2)).first() or \
+        Unit.objects.filter(space=entry.space, plural_name__iexact=m.group(2)).first()
+    return (Decimal(m.group(1)), unit) if unit else None
+
+
+def convert_packed(helper, amount, unit, food, entry):
+    """what a recipe needs, in packages of a packed batch (500 g needed, bags of 468 g -> 1 bag); whole packages"""
+    p = portion_of(entry)
+    if not p or not p[0]:
+        return None
+    c = convert(helper, amount, unit, food, p[1])
+    if c is None:
+        c = home_portions.convert_measure(amount, unit, p[1]) if unit else None
+    if c is None:
+        return None
+    return Decimal(max(1, round(c / p[0])))
 
 
 def tidy(x):
@@ -96,6 +120,8 @@ def recipe_items(request, recipe, servings):
                 c = convert(helper, a, u, b.food, b.unit)
                 if c is None:
                     c = convert(helper, a, u, food, b.unit)
+                if c is None and b.portion:
+                    c = convert_packed(helper, a, u, food, b)
                 if c is None:
                     ok = False
                     break
@@ -178,10 +204,15 @@ def cooked(request):
                 taken.append({'message': body.get('message'), 'log_id': body.get('log_id')})
             if recipe and d.get('log_cook', True):
                 CookLog.objects.create(space=space, recipe=recipe, created_by=request.user, servings=Decimal(str(d.get('servings') or recipe.servings or 1)))
+            left = None
+            lo = d.get('leftovers') or {}
+            if lo and Decimal(str(lo.get('portions') or 0)) > 0:
+                left = home_portions.add_leftovers(request, {**lo, 'recipe_id': recipe.id if recipe else None, 'plan_id': d.get('plan_id'),
+                                                             'title': lo.get('title') or (None if recipe else name)})
     except ValueError as e:
         body, status = {'error': str(e)}, 400
     else:
-        body, status = {'taken': len(taken), 'items': taken}, 200
+        body, status = {'taken': len(taken), 'items': taken, 'leftovers': left}, 200
     if rid:
         cache.set(key, {'body': body, 'status': status}, IDEMPOTENCY_SECONDS)
     return Response(body, status=status)

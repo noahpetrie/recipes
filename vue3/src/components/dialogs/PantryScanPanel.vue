@@ -418,6 +418,7 @@
                             <div class="flex-grow-1 min-w-0">
                                 <div class="font-weight-medium">{{ qty(b.amount, b.unit) }} <span class="psp-meta">· #{{ b.code }}</span></div>
                                 <div class="psp-meta">{{ where(b) }}<template v-if="b.counted_at"> · {{ $t('HomeCounted', 'counted') }} {{ fmtDate(b.counted_at) }}</template></div>
+                                <div v-if="b.portion || b.package || b.packed_on" class="psp-meta">{{ packageText(b, b.location?.is_freezer) }}</div>
                             </div>
                             <span v-if="b.expires" class="psp-expiry" :class="expiryClass(b.expires)">{{ expiryText(b.expires) }}</span>
                             <v-menu location="bottom end">
@@ -428,6 +429,7 @@
                                     <v-list-item prepend-icon="fa-solid fa-pen" :title="$t('HomeEditDetails', 'Edit details')" @click="openBatch(b, 'batches')"></v-list-item>
                                     <v-list-item prepend-icon="fa-solid fa-minus" :title="$t('HomeUseRemove', 'Use / remove')" @click="useEntryId = b.id; useAmount = 1; go('use', 'batches')"></v-list-item>
                                     <v-list-item prepend-icon="fa-solid fa-arrow-right" :title="$t('Move')" @click="openMove(b, 'batches')"></v-list-item>
+                                    <v-list-item prepend-icon="fa-solid fa-snowflake" title="Split &amp; freeze" @click="openSplit(b)"></v-list-item>
                                     <v-list-item prepend-icon="fa-regular fa-copy" :title="$t('HomeDuplicate', 'Duplicate')" @click="openBatch(b, 'batches'); duplicateOpen = true"></v-list-item>
                                     <v-list-item prepend-icon="fa-solid fa-print" :title="$t('HomePrintLabel', 'Print label')" @click="printLabel(b)"></v-list-item>
                                     <v-list-item prepend-icon="fa-regular fa-clipboard" :title="$t('HomeCopyCode', 'Copy code')" @click="copyCode(b.code)"></v-list-item>
@@ -489,6 +491,7 @@
                 <v-btn icon="$close" size="x-small" variant="text" :aria-label="$t('Close')" @click="toast = null"></v-btn>
             </div>
         </v-card>
+        <split-freeze-dialog v-model="splitOpen" :entry="splitEntry" @done="result?.food?.id && showFood(result.food.id, {tab: 'batches'})" />
     </v-dialog>
 </template>
 
@@ -499,6 +502,8 @@ import {useI18n} from "vue-i18n";
 import JsBarcode from "jsbarcode";
 import VModelSelect from "@/components/inputs/VModelSelect.vue";
 import PantryStepper from "@/components/inputs/PantryStepper.vue";
+import SplitFreezeDialog, {type SplitEntry} from "@/components/dialogs/SplitFreezeDialog.vue";
+import {packageText} from "@/utils/homeApi";
 import {ApiApi, Food} from "@/openapi";
 import {
     cameraOpen, daysUntil, fmtAmount, fmtDate, newRequestId, noteText, pantryApi, PantryError, pantryVersion, PUnit, qty, rememberMode,
@@ -508,7 +513,17 @@ import {
 const {t} = useI18n()
 const {xs} = useDisplay()
 
-type Batch = { id: number, code: string, amount: number, unit: PUnit, location: { id: number, name: string, is_freezer: boolean }, sub_location: string, expires: string | null, note: string, counted_at: string | null }
+type Batch = { id: number, code: string, amount: number, unit: PUnit, location: { id: number, name: string, is_freezer: boolean }, sub_location: string, expires: string | null, note: string, counted_at: string | null,
+    package?: string, portion?: string, packed_on?: string | null }
+
+// home fork: split & freeze (cookbook/views/home_portions.py)
+const splitOpen = ref(false)
+const splitEntry = ref<SplitEntry | null>(null)
+function openSplit(b: Batch) {
+    splitEntry.value = {id: b.id, food: result.value?.food?.name ?? '', amount: b.amount, unitId: b.unit?.id ?? null, unitName: b.unit?.name ?? '',
+        amountText: qty(b.amount, b.unit), location: b.location?.name ?? '', image: product.value?.image}
+    splitOpen.value = true
+}
 type Stock = { totals: { unit: PUnit, amount: number }[], locations: { location: any, totals: { unit: PUnit, amount: number }[] }[], batches: Batch[], earliest_expiry: string | null, expired: number, mixed_units: boolean }
 
 const LAST_LOCATION_KEY = 'kitchen:lastInventoryLocation'
@@ -1028,7 +1043,10 @@ function applyAddDefaults() {
     addPreferredEntryId.value = null
     addAmount.value = 1
     addUnitId.value = unitOfFood()
-    addLocationId.value = scanPanel.mode == 'restock' ? (restockLocationId.value ?? lastLocationId()) : lastLocationId()
+    // home fork: where this product usually lives (last put there, or frozen -> Freezer) beats the last place used
+    const usual = result.value?.food?.usual_place
+    const usualId = usual && locations.value.some(l => l.id == usual) ? usual : null
+    addLocationId.value = usualId ?? (scanPanel.mode == 'restock' ? (restockLocationId.value ?? lastLocationId()) : lastLocationId())
     addExpires.value = ''
     addShelf.value = ''
     addCode.value = ''

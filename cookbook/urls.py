@@ -7,7 +7,7 @@ from rest_framework import routers
 
 from cookbook.version_info import TANDOOR_VERSION
 from recipes.settings import PLUGINS
-from .views import api, telegram, views, import_export, home_pantry, home_clip, home_cook, home_groceries, home_restock, home_origins, home_equipment, home_cooked
+from .views import api, telegram, views, import_export, home_pantry, home_clip, home_cook, home_groceries, home_restock, home_origins, home_equipment, home_cooked, home_portions
 
 
 # extend DRF default router class to allow including additional routers
@@ -130,6 +130,9 @@ urlpatterns = [
     path('api/home/cooked/preview/', home_cooked.preview, name='api_home_cooked_preview'),
     path('api/home/cooked/', home_cooked.cooked, name='api_home_cooked'),
     path('api/home/expiring/', home_cooked.expiring, name='api_home_expiring'),
+    path('api/home/split/', home_portions.split, name='api_home_split'),
+    path('api/home/leftovers/', home_portions.leftovers, name='api_home_leftovers'),
+    path('api/home/portions/', home_portions.portions, name='api_home_portions'),
     # home fork: restock suggestions, store links, "I have it" (cookbook/views/home_restock.py)
     path('api/home/restock/', home_restock.restock, name='api_home_restock'),
     path('api/home/store-links/', home_restock.store_links, name='api_home_store_links'),

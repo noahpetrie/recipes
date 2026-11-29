@@ -81,7 +81,9 @@ def link_json(food, order):
 
 def pantry_purchases(space):
     """top food path -> set of dates something in that group was added to the pantry (bulk days left out)"""
+    # portions split off a batch and leftovers aren't purchases (cookbook/views/home_portions.py)
     adds = InventoryLog.objects.filter(space=space, booking_type=InventoryLog.B_ADD, old_amount=0) \
+        .exclude(note__startswith='split from').exclude(note__startswith='leftovers') \
         .annotate(day=TruncDate('created_at')).values_list('day', 'entry__food__path')
     rows = [(d, p) for d, p in adds if d and p]
     per_day = {}
