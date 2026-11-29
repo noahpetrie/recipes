@@ -81,8 +81,7 @@
                         </p>
                         <div v-for="(r, i) in rcpt.items" :key="i" class="rcpt-row" :class="{off: !r.on}">
                             <v-checkbox-btn v-model="r.on" density="compact" class="flex-none mt-1" :aria-label="r.name" />
-                            <v-avatar v-if="r.product?.image && !badImg[r.product.image]" rounded size="44" class="flex-none mt-1 bg-white"><v-img :src="r.product.image" cover @error="badImg[r.product.image] = true" /></v-avatar>
-                            <v-avatar v-else rounded size="44" color="surface-variant" class="flex-none mt-1"><v-icon icon="fa-solid fa-basket-shopping" size="small" /></v-avatar>
+                            <pantry-product-image small :src="r.product?.image" class="mt-1" />
                             <div class="flex-grow-1 min-w-0">
                                 <div class="text-caption text-medium-emphasis line">
                                     {{ r.item_no }} {{ r.name }} · ${{ (r.price - r.discount).toFixed(2) }}<span v-if="r.discount"> (−${{ r.discount.toFixed(2) }})</span>
@@ -121,8 +120,7 @@
                             <v-btn v-if="g.items.length > 1 && g.items.every(c => !c.review.includes('amount'))" size="x-small" variant="text" :loading="g.busy" @click="noDateAll(g)">No dates for these</v-btn>
                         </h3>
                         <div v-for="c in g.items" :key="c.id" class="chk">
-                            <v-avatar v-if="c.food.image && !badImg[c.food.image]" rounded size="40" class="flex-none bg-white"><v-img :src="c.food.image" cover @error="badImg[c.food.image] = true" /></v-avatar>
-                            <v-avatar v-else rounded size="40" color="surface-variant" class="flex-none"><v-icon icon="fa-solid fa-basket-shopping" size="small" /></v-avatar>
+                            <pantry-product-image small :src="c.food.image" />
                             <div class="chk-main">
                                 <div class="font-weight-medium chk-name">{{ c.food.name }}</div>
                                 <div class="text-caption text-medium-emphasis">{{ qtyText(c) }} · {{ fromWhere(c) }}<template v-if="c.expires"> · best before {{ fmtDay(c.expires) }}</template></div>
@@ -136,10 +134,17 @@
                                     <v-select v-model="c.location_id" :items="checkLocations" item-title="name" item-value="id" density="compact" hide-details variant="outlined" class="chk-place" aria-label="Kept in" />
                                     <v-btn v-if="c.days" size="small" color="primary" variant="tonal" :loading="c.saving" :title="`Best before ${fmtDay(fromToday(c.days))}`" @click="saveCheck(c, fromToday(c.days))">≈ {{ keeps(c.days) }}</v-btn>
                                     <v-btn v-for="q in quickDates" :key="q.label" size="small" variant="outlined" :disabled="c.saving" :title="`Best before ${fmtDay(fromToday(q.days))}`" @click="saveCheck(c, fromToday(q.days))">{{ q.label }}</v-btn>
-                                    <label class="chk-cal v-btn v-btn--size-small v-btn--variant-outlined" :title="'Pick a date'">
-                                        <v-icon icon="fa-regular fa-calendar" size="small" />
-                                        <input type="date" :min="today" @change="(e: any) => e.target.value && saveCheck(c, e.target.value)" aria-label="Pick the best-before date" />
-                                    </label>
+                                    <v-menu v-model="c.calOpen" :close-on-content-click="false" location="bottom end">
+                                        <template #activator="{props}">
+                                            <v-btn v-bind="props" size="small" variant="outlined" :disabled="c.saving" aria-label="Pick the best-before date" title="Pick a date">
+                                                <v-icon icon="fa-regular fa-calendar" size="small" />
+                                            </v-btn>
+                                        </template>
+                                        <v-card class="chk-cal-card" elevation="8">
+                                            <v-date-picker :min="today" :model-value="c.expires ? new Date(c.expires + 'T12:00:00') : undefined" hide-header show-adjacent-months color="primary"
+                                                           @update:model-value="(d: any) => { c.calOpen = false; saveCheck(c, isoDay(d)) }" />
+                                        </v-card>
+                                    </v-menu>
                                     <v-btn size="small" variant="text" :disabled="c.saving" @click="saveCheck(c, null)">No date</v-btn>
                                 </div>
                             </div>
@@ -223,6 +228,7 @@
 import {computed, onMounted, reactive, ref, watch} from 'vue'
 import {useRoute} from 'vue-router'
 import {loadToCheck} from '@/composables/useToCheck'
+import PantryProductImage from '@/components/display/PantryProductImage.vue'
 import {useDisplay} from 'vuetify'
 import {useDjangoUrls} from '@/composables/useDjangoUrls'
 import {getCookie} from '@/utils/cookie'
@@ -240,7 +246,7 @@ type ReceiptRow = { line: string, item_no: string, name: string, price: number, 
     location_id: number | null, days: number | null, skip: boolean, check_amount: boolean, on: boolean, pick: any }
 type CheckRow = { id: number, food: { id: number, name: string, image: string }, amount: number, unit_id: number | null, location_id: number,
     expires: string | null, review: string[], note: string, days: number | null, added: string, saving?: boolean,
-    orig?: { amount: number, unit_id: number | null } }
+    orig?: { amount: number, unit_id: number | null }, calOpen?: boolean }
 
 const data = ref<{ foods: GroceryFood[], locations: { id: number, name: string }[], units: Unit[], today: string } | null>(null)
 const route = useRoute()
@@ -250,8 +256,6 @@ const receiptFile = ref<File | File[] | null>(null)
 const reading = ref(false)
 const rcpt = ref<{ store: string, date: string, note: string, items: ReceiptRow[], locations: Place[], units: Unit[] } | null>(null)
 const checks = ref<CheckRow[]>([])
-// some store images refuse to load on other sites; show the basket icon instead of a blank square
-const badImg = reactive<Record<string, boolean>>({})
 const checkUnits = ref<Unit[]>([])
 const checkLocations = ref<Place[]>([])
 const quickDates = [{label: '1 week', days: 7}, {label: '1 month', days: 30}, {label: '6 months', days: 182}]
@@ -269,6 +273,9 @@ const checkGroups = computed(() => {
     const rank = (n: string) => { const i = PLACE_ORDER.indexOf(n.toLowerCase()); return i < 0 ? 9 : i }
     return groups.sort((a, b) => rank(a.name) - rank(b.name))
 })
+function isoDay(d: Date) {
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
 function fmtDay(iso: string) {
     return new Date(iso + 'T12:00:00').toLocaleDateString(undefined, {month: 'short', day: 'numeric', year: iso.slice(0, 4) == today.slice(0, 4) ? undefined : 'numeric'})
 }
@@ -605,9 +612,7 @@ onMounted(load)
 .chk-actions { display: flex; align-items: center; justify-content: flex-end; flex: 0 1 auto; }
 .chk-place { width: 118px; flex: none; margin-right: 4px; }
 .chk-dates { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
-.chk-cal { position: relative; display: inline-flex; align-items: center; justify-content: center; min-width: 36px; cursor: pointer; overflow: hidden; }
-.chk-cal input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
-.chk-cal input::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: 100%; height: 100%; cursor: pointer; }
+.chk-cal-card { border-radius: 12px; overflow: hidden; }
 .done-list summary { cursor: pointer; color: rgba(var(--v-theme-on-surface), .7); }
 .done-row { display: flex; align-items: center; gap: 8px; min-height: 36px; border-bottom: 1px solid rgba(var(--v-theme-on-surface), .06); }
 @media (max-width: 700px) {

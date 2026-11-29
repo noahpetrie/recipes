@@ -280,8 +280,7 @@ def remember_costco(space, food_id, item_no, product):
     info['costco_items'] = items
     if product.get('name'):
         info.setdefault('costco', {})[no] = {k: str(product.get(k) or '')[:500] for k in ('name', 'url', 'image')}
-    if product.get('image') and not info.get('image'):
-        info['image'] = str(product['image'])[:500]  # a product photo for the pantry, when the food had none
+    # the store's photo stays with the item number only: pantry pictures are clean cut-outs (/media/pantry/*.png)
     food.product_info = info
     food.save(update_fields=['product_info'])
 

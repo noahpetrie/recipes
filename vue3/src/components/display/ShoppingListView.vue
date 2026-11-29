@@ -4,7 +4,7 @@
         <h1 class="text-h4 font-weight-bold">{{ $t('Shopping') }}</h1>
         <p class="text-body-2 text-medium-emphasis mt-1">
             <template v-if="useShoppingStore().totalFoods > 0">{{ useShoppingStore().totalFoods }} {{ useShoppingStore().totalFoods == 1 ? 'item' : 'items' }} to get</template>
-            <template v-else>Your list is empty<template v-if="restockDue">, but {{ restockDue }} {{ restockDue == 1 ? 'thing you buy regularly looks' : 'things you buy regularly look' }} due</template>.</template>
+            <template v-else>Your list is empty.</template>
         </p>
     </header>
     <v-tabs v-model="currentTab" v-if="!selectEnabled && props.mealPlanId == undefined">
@@ -126,7 +126,7 @@
                         <!-- home: one wrapping row of same-size buttons (was a chip group that scrolled sideways on phones) -->
                         <div class="shop-toolbar">
                             <!-- enable selection -->
-                            <v-btn size="small" variant="outlined" prepend-icon="fa-solid fa-list-check" @click="selectEnabled = true;  selectedLines= []" v-if="!selectEnabled">
+                            <v-btn size="small" variant="outlined" prepend-icon="fa-solid fa-list-check" @click="selectEnabled = true;  selectedLines= []" v-if="!selectEnabled && useShoppingStore().totalFoods > 0">
                                 {{ $t('Select') }}
                             </v-btn>
 
@@ -139,7 +139,7 @@
                             </v-btn>
 
                             <!-- undo -->
-                            <v-btn size="small" variant="outlined" prepend-icon="fa-solid fa-rotate-left" @click="useShoppingStore().undoChange()" :disabled="useShoppingStore().undoStack.length == 0">
+                            <v-btn size="small" variant="outlined" prepend-icon="fa-solid fa-rotate-left" @click="useShoppingStore().undoChange()" v-if="useShoppingStore().undoStack.length > 0">
                                 {{ $t('Undo') }}
                             </v-btn>
 
@@ -351,7 +351,6 @@
 
 <script setup lang="ts">
 import HomeRestock from "@/components/display/HomeRestock.vue";
-import {restockDue} from '@/composables/useHomeShop'
 import {loadStoreLinks} from "@/composables/useHomeShop";
 
 import {computed, onMounted, ref, shallowRef, toRef, watch} from "vue";
