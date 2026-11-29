@@ -162,6 +162,20 @@ def split_plan(space, src, d):
             'sub_location': (d.get('sub_location') or '').strip()[:64]}
 
 
+def perform_split(request, src, p):
+    """take the packed amount off the source batch and book the packages as their own batch; p from split_plan"""
+    word = p['unit_name'] if p['count'] == 1 else p['unit_name'] + 's'
+    text = f'{p["count"]} {word}' + (f' of {p["portion"]}' if p['portion'] else '')
+    old = src.amount
+    src.amount -= p['take']
+    src.save()
+    out_log = book(request, src, InventoryLog.B_REMOVE, old, src.inventory_location, f'split into {text}')
+    new = new_entry(request, src.food, p['unit'], Decimal(p['count']), p['location'], p['sub_location'], p['expires'], None, src.note,
+                    p['package'], p['portion'], timezone.localdate())
+    in_log = book(request, new, InventoryLog.B_ADD, Decimal(0), p['location'], f'split from #{src.code}')
+    return {'message': f'Packed {src.food.name} into {text} in the {p["location"].name}', 'entry': entry_json(new), 'log_ids': [in_log.id, out_log.id]}
+
+
 @api_view(['POST'])
 @permission_classes(PERMS)
 def split(request):
@@ -182,15 +196,9 @@ def split(request):
                    'text': f'{p["count"]} {word}' + (f' of {p["portion"]}' if p['portion'] else '')}
         if d.get('preview'):
             return summary, 200
-        old = src.amount
-        src.amount -= p['take']
-        src.save()
-        out_log = book(request, src, InventoryLog.B_REMOVE, old, src.inventory_location, f'split into {summary["text"]}')
-        new = new_entry(request, src.food, p['unit'], Decimal(p['count']), p['location'], p['sub_location'], p['expires'], None, src.note,
-                        p['package'], p['portion'], timezone.localdate())
-        in_log = book(request, new, InventoryLog.B_ADD, Decimal(0), p['location'], f'split from #{src.code}')
-        msg = f'Packed {src.food.name} into {summary["text"]} in the {p["location"].name}' + (f'; {summary["leaves"]} left in the {src.inventory_location.name}' if summary['leaves'] else '')
-        return {**summary, 'message': msg, 'entry': entry_json(new), 'log_ids': [in_log.id, out_log.id], 'stock': stock_json(space, src.food)}, 200
+        done = perform_split(request, src, p)
+        msg = done['message'] + (f'; {summary["leaves"]} left in the {src.inventory_location.name}' if summary['leaves'] else '')
+        return {**summary, **done, 'message': msg, 'stock': stock_json(space, src.food)}, 200
 
     return _idempotent(request, 'split', d, run)
 

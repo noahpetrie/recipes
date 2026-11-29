@@ -29,7 +29,12 @@
                                   prepend-inner-icon="fa-solid fa-barcode" autocomplete="off" inputmode="numeric" class="flex-grow-1"
                                   :aria-label="$t('HomeBarcode', 'Barcode')" @keydown="onCodeKey"></v-text-field>
                     <v-btn variant="outlined" icon="fa-solid fa-camera" :aria-label="$t('HomeScanWithCamera', 'Scan with the camera')" @click="cameraOpen = true"></v-btn>
+                    <!-- home fork: talk instead of tapping (components/inputs/ScanVoice.vue) -->
+                    <v-btn :variant="voiceState == 'off' ? 'outlined' : 'flat'" :color="voiceState == 'off' ? undefined : 'primary'" icon="fa-solid fa-microphone"
+                           :aria-label="voiceState == 'off' ? 'Talk to the scanner' : 'Stop talking'" :aria-pressed="voiceState != 'off'"
+                           @click="voiceState == 'off' ? voice?.start() : voice?.stop()"></v-btn>
                 </div>
+                <scan-voice ref="voice" :food-id="result?.food?.id ?? null" :food-name="result?.food?.name" @state="s => voiceState = s" @changed="onVoiceChanged"></scan-voice>
 
                 <!-- restock / count context -->
                 <div v-if="scanPanel.mode == 'restock'" class="psp-context">
@@ -503,6 +508,7 @@ import JsBarcode from "jsbarcode";
 import VModelSelect from "@/components/inputs/VModelSelect.vue";
 import PantryStepper from "@/components/inputs/PantryStepper.vue";
 import SplitFreezeDialog, {type SplitEntry} from "@/components/dialogs/SplitFreezeDialog.vue";
+import ScanVoice from "@/components/inputs/ScanVoice.vue";
 import {packageText} from "@/utils/homeApi";
 import {ApiApi, Food} from "@/openapi";
 import {
@@ -515,6 +521,14 @@ const {xs} = useDisplay()
 
 type Batch = { id: number, code: string, amount: number, unit: PUnit, location: { id: number, name: string, is_freezer: boolean }, sub_location: string, expires: string | null, note: string, counted_at: string | null,
     package?: string, portion?: string, packed_on?: string | null }
+
+// home fork: voice (cookbook/views/home_voice.py)
+const voice = ref<InstanceType<typeof ScanVoice> | null>(null)
+const voiceState = ref('off')
+function onVoiceChanged(entryId: number | null) {
+    const id = result.value?.food?.id
+    if (id) showFood(id, {tab: tab.value == 'batches' ? 'batches' : undefined, entryId: entryId ?? undefined})
+}
 
 // home fork: split & freeze (cookbook/views/home_portions.py)
 const splitOpen = ref(false)
@@ -1440,6 +1454,7 @@ function ignorePasswordManagers(root: Element) {
 
 watch(() => scanPanel.open, open => {
     if (!open) {
+        voice.value?.stop()  // never leave the mic open behind a closed panel
         fieldObserver?.disconnect()
         fieldObserver = null
         return

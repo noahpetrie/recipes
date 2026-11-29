@@ -65,6 +65,16 @@ public here, as the AGPL requires.
   labels open that one item (Item label mode forces label lookups). A scan arriving during an
   unsaved edit asks to discard or waits ("Finish this first"); a retail barcode scanned into a
   panel field is taken as a scan and the field restored. Scanner status pill in the Pantry header.
+- **Voice in the scan panel** (2.7.8-home.14; `cookbook/views/home_voice.py`, `components/inputs/ScanVoice.vue`). The mic
+  button next to the camera: scan, then talk ("expires December 13", "two in the fridge", "split it into four bags and
+  freeze them", "undo that"). The browser talks to OpenAI's Realtime API (`gpt-realtime-2.1`, voice marin, semantic VAD,
+  gpt-transcribe) over WebRTC with a 10-minute client secret from `POST /api/home/voice/session/`; the API key
+  (`OPENAI_API_KEY`, home-site docker/.env) never leaves the server. The model's tool calls (add_stock, update_item,
+  use_stock, set_amount, move_stock, split_and_freeze, undo_last) run in `POST /api/home/voice/tool/` as the signed-in
+  user through the pantry's own bookings and apply right away; each shows in the strip with an Undo. Kitchen sends the
+  item on screen (food, batches, places) as a system message whenever the scan changes. OpenAI receives the audio,
+  transcript and that item context. The mic stops when the panel closes or after 3 quiet minutes.
+  Override with HOME_VOICE_MODEL / HOME_VOICE_VOICE / HOME_VOICE_TRANSCRIBE.
 - **Packaging, Split & freeze, leftovers** (2.7.8-home.13; `cookbook/views/home_portions.py`, SplitFreezeDialog.vue,
   LeftoversDialog.vue). Pantry batches have `package`, `portion` and `packed_on` (migration 0251): "5 bags, 468 g each,
   vacuum-sealed bag, packed Nov 29". *Split & freeze* (a batch's actions, pantry page and scan panel;
