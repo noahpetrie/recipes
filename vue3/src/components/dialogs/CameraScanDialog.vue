@@ -11,6 +11,15 @@
                     <div v-if="starting" class="scan-msg">{{ $t('HomeStartingCamera', 'Starting camera…') }}</div>
                 </div>
                 <v-alert v-if="error" type="warning" variant="tonal" density="compact" class="mt-3">{{ error }}</v-alert>
+                <!-- home fork: talk while scanning (the scan panel's voice session, ScanVoice.vue) -->
+                <div v-if="voiceUi.toggle" class="cam-voice mt-3" :class="{on: voiceUi.state != 'off'}">
+                    <v-btn :variant="voiceUi.state == 'off' ? 'outlined' : 'flat'" :color="voiceUi.state == 'off' ? undefined : 'primary'" icon="fa-solid fa-microphone"
+                           :aria-label="voiceUi.state == 'off' ? 'Talk to the scanner' : 'Stop talking'" :aria-pressed="voiceUi.state != 'off'" @click="voiceUi.toggle?.()"></v-btn>
+                    <div class="cam-voice-text" aria-live="polite">
+                        <div class="font-weight-medium">{{ voiceStatus }}</div>
+                        <div v-if="voiceUi.last" class="cam-voice-last" :class="'k-' + voiceUi.lastKind">{{ voiceUi.last }}</div>
+                    </div>
+                </div>
                 <div class="d-flex align-center ga-2 mt-3">
                     <v-select v-if="cameras.length > 1" v-model="cameraId" :items="cameras" item-title="label" item-value="deviceId"
                               :label="$t('HomeCamera', 'Camera')" hide-details class="flex-grow-1"></v-select>
@@ -24,11 +33,11 @@
 </template>
 
 <script setup lang="ts">
-import {nextTick, onBeforeUnmount, ref, watch} from "vue";
+import {computed, nextTick, onBeforeUnmount, ref, watch} from "vue";
 import {BarcodeDetector, prepareZXingModule} from "barcode-detector";
 import {useI18n} from "vue-i18n";
 import VClosableCardTitle from "@/components/dialogs/VClosableCardTitle.vue";
-import {cameraOpen, scanned} from "@/composables/useScan";
+import {cameraOpen, scanned, voiceUi} from "@/composables/useScan";
 
 const {t} = useI18n()
 
@@ -37,6 +46,9 @@ const SCAN_INTERVAL_MS = 120
 const CAMERA_KEY = 'kitchen:scannerCameraId'
 
 const video = ref<HTMLVideoElement>()
+const voiceStatus = computed(() => ({
+    off: 'Tap the mic to talk while you scan', connecting: 'Connecting…', live: 'Listening — scan, then just talk', listening: 'Hearing you…', working: 'Updating…',
+} as Record<string, string>)[voiceUi.state] ?? '')
 const starting = ref(false)
 const error = ref('')
 const cameras = ref<MediaDeviceInfo[]>([])
@@ -190,4 +202,10 @@ onBeforeUnmount(stopStream)
     color: #fff;
     font-size: 0.875rem;
 }
+.cam-voice { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 12px; border: 1px solid rgba(var(--v-theme-on-surface), .12); }
+.cam-voice.on { border-color: rgba(var(--v-theme-primary), .45); background: rgba(var(--v-theme-primary), .05); }
+.cam-voice-text { min-width: 0; font-size: .875rem; }
+.cam-voice-last { color: rgba(var(--v-theme-on-surface), .7); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.cam-voice-last.k-heard { font-style: italic; }
+.cam-voice-last.k-error { color: rgb(var(--v-theme-error)); }
 </style>

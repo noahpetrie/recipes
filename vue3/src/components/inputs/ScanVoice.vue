@@ -25,6 +25,7 @@
 <script setup lang="ts">
 import {computed, onUnmounted, ref, watch} from 'vue'
 import {homeApi} from '@/utils/homeApi'
+import {voiceUi} from '@/composables/useScan'
 
 type Feed = { id: number, kind: 'heard' | 'done' | 'error' | 'undo', text: string, logIds?: number[], undone?: boolean, undoing?: boolean }
 
@@ -46,10 +47,13 @@ const statusText = computed(() => ({
     connecting: 'Connecting…', live: 'Listening — just talk', listening: 'Hearing you…', working: 'Updating…', off: '',
 } as Record<string, string>)[state.value])
 
-watch(state, s => emit('state', s))
+watch(state, s => { emit('state', s); voiceUi.state = s; if (s == 'off') { voiceUi.last = error.value; voiceUi.lastKind = error.value ? 'error' : '' } })
+voiceUi.toggle = () => state.value == 'off' ? start() : stop()
 
 function push(kind: Feed['kind'], text: string, extra: Partial<Feed> = {}) {
     feed.value.push({id: ++seq, kind, text, ...extra})
+    voiceUi.last = text
+    voiceUi.lastKind = kind
 }
 
 function send(ev: any) {
@@ -178,7 +182,7 @@ async function undo(f: Feed) {
     }
 }
 
-onUnmounted(() => stop())
+onUnmounted(() => { stop(); voiceUi.toggle = null })
 defineExpose({start, stop, state})
 </script>
 

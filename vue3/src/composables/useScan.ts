@@ -15,6 +15,8 @@ export const pantryVersion = ref(0)
 export const scanStatus = ref<'ready' | 'looking' | 'found' | 'new' | 'paused'>('ready')
 /** a text box outside the scan panel has focus, so a handheld scanner types into it instead */
 export const inputPaused = ref(false)
+/** home fork: the scan panel's voice session (ScanVoice.vue), so the camera scanner can show and toggle it too */
+export const voiceUi = reactive({state: 'off', last: '', lastKind: '', toggle: null as null | (() => void)})
 
 const KEEP_MODE_KEY = 'kitchen:scanKeepMode'
 const MODE_KEY = 'kitchen:scanMode'
